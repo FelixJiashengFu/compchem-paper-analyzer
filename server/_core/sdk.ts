@@ -257,6 +257,11 @@ class SDKServer {
   }
 
   async authenticateRequest(req: Request): Promise<AuthenticatedUser> {
+    if (ENV.isLocalMode) {
+      // 本地模式：固定本地用户，免登录跑通全链路（仅适用于本地开发）。
+      const { LOCAL_USER } = await import("../localStore");
+      return LOCAL_USER as AuthenticatedUser;
+    }
     // 1. Prefer the session cookie (regular OAuth login).
     const cookies = this.parseCookies(req.headers.cookie);
     let sessionToken = cookies.get(COOKIE_NAME);

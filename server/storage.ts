@@ -33,6 +33,11 @@ export async function storagePut(
   data: Buffer | Uint8Array | string,
   contentType = "application/octet-stream",
 ): Promise<{ key: string; url: string }> {
+  if (ENV.isLocalMode) {
+    // 本地模式：文件不落盘（文本已存入内存 paper 记录），仅返回本地 key/url。
+    const key = appendHashSuffix(normalizeKey(relKey));
+    return { key, url: `/local-storage/${key}` };
+  }
   const { forgeUrl, forgeKey } = getForgeConfig();
   const key = appendHashSuffix(normalizeKey(relKey));
 
@@ -77,6 +82,7 @@ export async function storageGet(relKey: string): Promise<{ key: string; url: st
 }
 
 export async function storageGetSignedUrl(relKey: string): Promise<string> {
+  if (ENV.isLocalMode) return `/local-storage/${normalizeKey(relKey)}`;
   const { forgeUrl, forgeKey } = getForgeConfig();
   const key = normalizeKey(relKey);
 

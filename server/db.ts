@@ -2,6 +2,19 @@ import { eq, desc } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { InsertUser, users, papers, analyses, Paper, Analysis, InsertPaper, InsertAnalysis } from "../drizzle/schema";
 import { ENV } from './_core/env';
+import {
+  LOCAL_USER,
+  localCreateAnalyses,
+  localCreatePaper,
+  localDeletePaper,
+  localGetAnalysesByPaperId,
+  localGetAnalysisById,
+  localGetPaperById,
+  localGetPapersByUserId,
+  localGetUserByOpenId,
+  localUpdateAnalysis,
+  localUpdatePaper,
+} from "./localStore";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
@@ -20,6 +33,7 @@ export async function getDb() {
 // ==================== User Queries ====================
 
 export async function upsertUser(user: InsertUser): Promise<void> {
+  if (ENV.isLocalMode) return; // 本地模式：固定本地用户，无需 upsert
   if (!user.openId) {
     throw new Error("User openId is required for upsert");
   }
@@ -79,6 +93,7 @@ export async function upsertUser(user: InsertUser): Promise<void> {
 }
 
 export async function getUserByOpenId(openId: string) {
+  if (ENV.isLocalMode) return localGetUserByOpenId(openId) ?? LOCAL_USER;
   const db = await getDb();
   if (!db) {
     console.warn("[Database] Cannot get user: database not available");
@@ -92,6 +107,7 @@ export async function getUserByOpenId(openId: string) {
 // ==================== Paper Queries ====================
 
 export async function createPaper(paper: InsertPaper): Promise<number> {
+  if (ENV.isLocalMode) return localCreatePaper(paper as unknown as Parameters<typeof localCreatePaper>[0]);
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
@@ -100,6 +116,7 @@ export async function createPaper(paper: InsertPaper): Promise<number> {
 }
 
 export async function getPaperById(id: number): Promise<Paper | undefined> {
+  if (ENV.isLocalMode) return localGetPaperById(id);
   const db = await getDb();
   if (!db) return undefined;
 
@@ -108,6 +125,7 @@ export async function getPaperById(id: number): Promise<Paper | undefined> {
 }
 
 export async function getPapersByUserId(userId: number): Promise<Paper[]> {
+  if (ENV.isLocalMode) return localGetPapersByUserId(userId);
   const db = await getDb();
   if (!db) return [];
 
@@ -115,6 +133,7 @@ export async function getPapersByUserId(userId: number): Promise<Paper[]> {
 }
 
 export async function updatePaper(id: number, data: Partial<Omit<Paper, "id" | "createdAt">>): Promise<void> {
+  if (ENV.isLocalMode) return localUpdatePaper(id, data);
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
@@ -123,7 +142,19 @@ export async function updatePaper(id: number, data: Partial<Omit<Paper, "id" | "
 
 // ==================== Analysis Queries ====================
 
+export async function deletePaper(id: number): Promise<void> {
+  if (ENV.isLocalMode) return localDeletePaper(id);
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(analyses).where(eq(analyses.paperId, id));
+  await db.delete(papers).where(eq(papers.id, id));
+}
+
 export async function createAnalysis(analysis: InsertAnalysis): Promise<number> {
+  if (ENV.isLocalMode) {
+    localCreateAnalyses([analysis as unknown as Parameters<typeof localCreateAnalyses>[0][number]]);
+    return localGetAnalysesByPaperId(analysis.paperId).at(-1)?.id ?? 0;
+  }
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
@@ -131,7 +162,16 @@ export async function createAnalysis(analysis: InsertAnalysis): Promise<number> 
   return (result as any)[0].insertId;
 }
 
+export async function getAnalysisById(id: number): Promise<Analysis | undefined> {
+  if (ENV.isLocalMode) return localGetAnalysisById(id);
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(analyses).where(eq(analyses.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
 export async function getAnalysesByPaperId(paperId: number): Promise<Analysis[]> {
+  if (ENV.isLocalMode) return localGetAnalysesByPaperId(paperId);
   const db = await getDb();
   if (!db) return [];
 
@@ -139,6 +179,7 @@ export async function getAnalysesByPaperId(paperId: number): Promise<Analysis[]>
 }
 
 export async function updateAnalysis(id: number, data: Partial<Omit<Analysis, "id" | "createdAt">>): Promise<void> {
+  if (ENV.isLocalMode) return localUpdateAnalysis(id, data);
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
@@ -146,6 +187,7 @@ export async function updateAnalysis(id: number, data: Partial<Omit<Analysis, "i
 }
 
 export async function createMultipleAnalyses(analysesList: InsertAnalysis[]): Promise<void> {
+  if (ENV.isLocalMode) return localCreateAnalyses(analysesList as unknown as Parameters<typeof localCreateAnalyses>[0]);
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 

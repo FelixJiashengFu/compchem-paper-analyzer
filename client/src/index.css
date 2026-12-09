@@ -266,3 +266,15 @@
   font-weight: 600;
   color: oklch(0.9 0.01 280);
 }
+
+/* 打印：只留报告正文，白底黑字 */
+@media print {
+  body { background: #ffffff !important; color: #111111 !important; }
+  .no-print, nav { display: none !important; }
+  .glass-card { background: #ffffff !important; border: none !important; box-shadow: none !important; backdrop-filter: none !important; }
+  .markdown-content p, .markdown-content li, .markdown-content strong { color: #222222 !important; }
+  .markdown-content h1, .markdown-content h2, .markdown-content h3, .markdown-content h4, .markdown-content th { color: #111111 !important; }
+  .markdown-content code { color: #0f766e !important; background: #f3f4f6 !important; }
+  .markdown-content pre { background: #f3f4f6 !important; }
+  .markdown-content pre code { color: #111111 !important; }
+}

@@ -3,7 +3,8 @@ import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import { useParams, useLocation } from "wouter";
 import { useState, useEffect } from "react";
-import { ArrowLeft, Beaker, FileText, Clock, CheckCircle, Loader2, AlertCircle } from "lucide-react";
+import { ArrowLeft, Beaker, FileText, Clock, CheckCircle, Loader2, AlertCircle, Download, Printer, RotateCcw, Copy, Check, ChevronDown, ChevronUp } from "lucide-react";
+import { buildMarkdownReport, reportFileName } from "@shared/buildReport";
 import ReactMarkdown from "react-markdown";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -12,6 +13,8 @@ type AnalysisStatus = "pending" | "analyzing" | "completed" | "failed";
 
 function StatusBadge({ status }: { status: AnalysisStatus }) {
   const config = {
+    uploading: { icon: Clock, label: "Uploading", cls: "text-muted-foreground bg-muted/50" },
+    extracting: { icon: Loader2, label: "Extracting", cls: "text-accent bg-accent/10" },
     pending: { icon: Clock, label: "Pending", cls: "text-muted-foreground bg-muted/50" },
     analyzing: { icon: Loader2, label: "Analyzing", cls: "text-accent bg-accent/10" },
     completed: { icon: CheckCircle, label: "Complete", cls: "text-green-400 bg-green-400/10" },
@@ -54,6 +57,13 @@ export default function AnalysisPage() {
   const [, navigate] = useLocation();
   const paperId = parseInt(params.id || "0");
   const [activeDirection, setActiveDirection] = useState<number>(0);
+  const [abstractExpanded, setAbstractExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const utils = trpc.useUtils();
+  const retryMutation = trpc.paper.retryDirection.useMutation({
+    onSuccess: () => { void utils.paper.getAnalyses.invalidate({ paperId }); void utils.paper.getById.invalidate({ id: paperId }); },
+  });
 
   const { data: paper, isLoading: paperLoading } = trpc.paper.getById.useQuery(
     { id: paperId },
@@ -102,6 +112,31 @@ export default function AnalysisPage() {
   const completedCount = analyses?.filter(a => a.status === "completed").length || 0;
   const totalCount = analyses?.length || 0;
 
+  const handleExport = () => {
+    if (!analyses) return;
+    const md = buildMarkdownReport(
+      { title: paper.title, abstract: paper.abstract, keywords: paper.keywords as string[], fileName: paper.fileName, createdAt: paper.createdAt as unknown as string },
+      analyses.map(a => ({ direction: a.direction, directionCn: a.directionCn, summary: a.summary, content: a.content, status: a.status, isOverview: a.direction === "__overview__" }))
+    );
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = reportFileName({ title: paper.title, fileName: paper.fileName });
+    a.click(); URL.revokeObjectURL(url);
+  };
+
+  const handleCopySection = async () => {
+    const cur = analyses?.[activeDirection];
+    if (!cur?.content) return;
+    try { await navigator.clipboard.writeText(cur.content); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* 剪贴板不可用时静默 */ }
+  };
+
+  const handleRetry = async (analysisId: number) => {
+    setRetryError(null);
+    try { await retryMutation.mutateAsync({ paperId, analysisId }); }
+    catch (e) { setRetryError(e instanceof Error ? e.message : "重新生成失败，请检查模型设置里的 Key"); }
+  };
+
   return (
     <div className="min-h-screen relative">
       {/* Subtle background pattern */}
@@ -111,7 +146,7 @@ export default function AnalysisPage() {
       }} />
 
       {/* Fixed title - bottom left (watermark style) */}
-      <div className="fixed bottom-8 left-8 md:bottom-12 md:left-12 z-10 pointer-events-none">
+      <div className="fixed bottom-8 left-8 md:bottom-12 md:left-12 z-10 pointer-events-none no-print">
         <h1 className="text-2xl md:text-4xl font-black text-white/[0.05] tracking-tight leading-none select-none">
           CompChem
         </h1>
@@ -121,7 +156,7 @@ export default function AnalysisPage() {
       </div>
 
       {/* Subtitle - top right */}
-      <div className="fixed top-8 right-8 md:top-12 md:right-12 z-10 text-right pointer-events-none">
+      <div className="fixed top-8 right-8 md:top-12 md:right-12 z-10 text-right pointer-events-none no-print">
         <p className="text-[10px] md:text-xs font-light tracking-[0.3em] uppercase text-white/40">
           Computational Chemistry
         </p>
@@ -140,8 +175,16 @@ export default function AnalysisPage() {
         >
           <ArrowLeft className="w-4 h-4" /> Back
         </Button>
-        <div className="flex items-center gap-2">
-          <StatusBadge status={paper.status as AnalysisStatus} />
+        <div className="flex items-center gap-2 no-print">
+          <Button variant="outline" size="sm" onClick={handleExport} disabled={completedCount === 0}
+            className="border-border/40 text-muted-foreground hover:text-foreground hover:border-accent/50 gap-2">
+            <Download className="w-3.5 h-3.5" /><span className="hidden sm:inline">导出报告</span>
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => window.print()} disabled={completedCount === 0}
+            className="border-border/40 text-muted-foreground hover:text-foreground hover:border-accent/50 gap-2">
+            <Printer className="w-3.5 h-3.5" /><span className="hidden sm:inline">打印</span>
+          </Button>
+          <StatusBadge status={paper.status as unknown as AnalysisStatus} />
         </div>
       </nav>
 
@@ -158,12 +201,27 @@ export default function AnalysisPage() {
                 {paper.title || paper.fileName}
               </h2>
               {paper.abstract && (
-                <p className="text-sm text-muted-foreground leading-relaxed line-clamp-3">
-                  {paper.abstract}
-                </p>
+                <>
+                  <p className={`text-sm text-muted-foreground leading-relaxed ${abstractExpanded ? "" : "line-clamp-3"}`}>
+                    {paper.abstract}
+                  </p>
+                  <button onClick={() => setAbstractExpanded(v => !v)} className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-accent hover:underline no-print">
+                    {abstractExpanded ? <><ChevronUp className="w-3 h-3" /> 收起摘要</> : <><ChevronDown className="w-3 h-3" /> 展开摘要全文</>}
+                  </button>
+                </>
               )}
             </div>
           </div>
+
+          {paper.errorMessage && (
+            <div className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs leading-relaxed text-destructive" role="alert">
+              <span className="font-semibold">解析未能完成：</span>{paper.errorMessage}
+              <span className="block mt-1 text-destructive/80">常见原因：未配置可用 LLM Key、模型名写错、或文件文字层缺失。可在首页「模型设置」里更换厂商后重新上传。</span>
+            </div>
+          )}
+          {retryError && (
+            <div className="mt-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-xs text-destructive" role="alert">重新生成失败：{retryError}</div>
+          )}
 
           {/* Keywords */}
           {paper.keywords && paper.keywords.length > 0 && (
@@ -181,7 +239,7 @@ export default function AnalysisPage() {
             <div className="mt-6 pt-4 border-t border-border/30">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs text-muted-foreground">Analysis Progress</span>
-                <span className="text-xs font-medium text-foreground">{completedCount}/{totalCount}</span>
+                <span className="text-xs font-medium text-foreground">{completedCount}/{totalCount} · {totalCount ? Math.round((completedCount / totalCount) * 100) : 0}%</span>
               </div>
               <div className="w-full h-1.5 rounded-full bg-muted/50 overflow-hidden">
                 <div
@@ -245,7 +303,24 @@ export default function AnalysisPage() {
                         {analyses[activeDirection].summary}
                       </p>
                     </div>
-                    <StatusBadge status={analyses[activeDirection].status as AnalysisStatus} />
+                    <div className="flex items-center gap-2 shrink-0 no-print">
+                      {analyses[activeDirection].status === "completed" && analyses[activeDirection].content && (
+                        <Button variant="ghost" size="sm" onClick={handleCopySection} className="text-muted-foreground hover:text-foreground gap-1.5 h-8">
+                          {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span className="hidden md:inline text-xs">{copied ? "已复制" : "复制本节"}</span>
+                        </Button>
+                      )}
+                      {analyses[activeDirection].status === "failed" && (
+                        <Button variant="outline" size="sm"
+                          disabled={retryMutation.isPending}
+                          onClick={() => handleRetry(analyses[activeDirection].id)}
+                          className="border-accent/50 text-accent hover:bg-accent/10 gap-1.5 h-8">
+                          <RotateCcw className={`w-3.5 h-3.5 ${retryMutation.isPending ? "animate-spin" : ""}`} />
+                          <span className="text-xs">重新生成本节</span>
+                        </Button>
+                      )}
+                      <StatusBadge status={analyses[activeDirection].status as AnalysisStatus} />
+                    </div>
                   </div>
 
                   <DirectionContent content={analyses[activeDirection].content} />

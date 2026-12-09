@@ -2,11 +2,21 @@ import { describe, expect, it, vi } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
-// Mock db module
+// Mock db module（含 routers 现已引用的其余导出，避免 undefined 绑定）
 vi.mock("./db", () => ({
   getPaperById: vi.fn(),
   getPapersByUserId: vi.fn(),
   getAnalysesByPaperId: vi.fn(),
+  getAnalysisById: vi.fn(),
+  deletePaper: vi.fn(),
+  createPaper: vi.fn(),
+  createMultipleAnalyses: vi.fn(),
+  updatePaper: vi.fn(),
+  updateAnalysis: vi.fn(),
+  getDb: vi.fn(),
+  upsertUser: vi.fn(),
+  getUserByOpenId: vi.fn(),
+  createAnalysis: vi.fn(),
 }));
 
 import { getPaperById, getPapersByUserId, getAnalysesByPaperId } from "./db";

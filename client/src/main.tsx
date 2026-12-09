@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
 import { getLoginUrl } from "./const";
+import { buildLlmHeaders } from "@/lib/llmConfig";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -43,6 +44,9 @@ const trpcClient = trpc.createClient({
       url: "/api/trpc",
       transformer: superjson,
       headers() {
+        // 用户选择的 LLM 配置（DeepSeek/OpenAI/…）随每次请求传给服务端，
+        // 这样单节重试等 tRPC 调用也能用同一把 Key。
+        const extra: Record<string, string> = { ...buildLlmHeaders() };
         // Preview auto-login fallback: when the browser blocks iframe cookies
         // (Safari ITP / private browsing / WebView), the runtime mirrors the
         // session into sessionStorage so we can forward it as a Bearer token.
@@ -54,13 +58,13 @@ const trpcClient = trpc.createClient({
             const pair = raw.split(";").find(s => s.trim().startsWith(prefix));
             const token = pair?.trim().slice(prefix.length);
             if (token) {
-              return { Authorization: `Bearer ${token}` };
+              extra.Authorization = `Bearer ${token}`;
             }
           }
         } catch {
           // sessionStorage unavailable
         }
-        return {};
+        return extra;
       },
       fetch(input, init) {
         return globalThis.fetch(input, {

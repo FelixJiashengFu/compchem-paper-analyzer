@@ -1,6 +1,6 @@
 {
   "name": "compchem-paper-analyzer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -121,5 +121,6 @@
     "overrides": {
       "tailwindcss>nanoid": "3.3.7"
     }
-  }
+  },
+  "description": "CompChem Analyzer — AI 计算化学论文深度解析：识别 DFT、分子动力学等研究方向并逐方向深挖，生成总览批判报告（PDF/DOCX/文本/arXiv，多模型可选）"
 }
