@@ -9,10 +9,30 @@ import {
   getPaperById,
   getPapersByUserId,
   getAnalysesByPaperId,
+  upsertAnalysisByDirection,
 } from "./db";
-import { retryOneAnalysis } from "./paperAnalysis";
+import {
+  answerPaperQuestion,
+  rerunParamsAndAudit,
+  retryOneAnalysis,
+  synthesizePaperComparison,
+} from "./paperAnalysis";
 import { parseLlmConfigFromHeaders } from "./llmProvider";
 import { ENV } from "./_core/env";
+import { isLocalPersistenceEnabled } from "./localStore";
+import {
+  AUDIT_DIRECTION,
+  META_DIRECTION,
+  PARAMS_DIRECTION,
+  QA_DIRECTION,
+  isInternalArtifactDirection,
+  safeJsonParse,
+  type AuditReport,
+  type ComparePaperProfile,
+  type PaperMeta,
+  type QaMessage,
+  type StructuredParams,
+} from "../shared/compchemTypes";
 
 function parseJsonArray(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -24,17 +44,42 @@ function parseJsonArray(raw: string | null | undefined): string[] {
   }
 }
 
+function buildCompareProfile(
+  paper: NonNullable<Awaited<ReturnType<typeof getPaperById>>>,
+  analyses: Awaited<ReturnType<typeof getAnalysesByPaperId>>
+): ComparePaperProfile {
+  const meta = safeJsonParse<PaperMeta | null>(analyses.find((a) => a.direction === META_DIRECTION)?.content, null);
+  const params = safeJsonParse<StructuredParams | null>(analyses.find((a) => a.direction === PARAMS_DIRECTION)?.content, null);
+  const audit = safeJsonParse<AuditReport | null>(analyses.find((a) => a.direction === AUDIT_DIRECTION)?.content, null);
+  return {
+    id: paper.id,
+    title: paper.title || paper.fileName,
+    fileName: paper.fileName,
+    status: paper.status,
+    abstract: paper.abstract,
+    keywords: parseJsonArray(paper.keywords),
+    directions: parseJsonArray(paper.directions),
+    createdAt: paper.createdAt instanceof Date ? paper.createdAt.toISOString() : String(paper.createdAt),
+    meta,
+    params,
+    audit,
+  };
+}
+
 export const appRouter = router({
   system: systemRouter,
   auth: router({
-    me: publicProcedure.query(opts => opts.ctx.user),
+    me: publicProcedure.query((opts) => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return { success: true } as const;
     }),
-    // 前端据此决定是否展示“本地模式/示例论文”等入口与登录墙
-    mode: publicProcedure.query(() => ({ localMode: ENV.isLocalMode })),
+    mode: publicProcedure.query(() => ({
+      localMode: ENV.isLocalMode,
+      serverLlmConfigured: Boolean((ENV.llmBaseUrl && ENV.llmModel) || ENV.forgeApiKey),
+      persistenceEnabled: ENV.isLocalMode ? isLocalPersistenceEnabled() : true,
+    })),
   }),
 
   paper: router({
@@ -43,8 +88,7 @@ export const appRouter = router({
       .input(z.object({ id: z.number() }))
       .query(async ({ input, ctx }) => {
         const paper = await getPaperById(input.id);
-        if (!paper) return null;
-        if (paper.userId !== ctx.user.id) return null;
+        if (!paper || paper.userId !== ctx.user.id) return null;
 
         return {
           ...paper,
@@ -54,28 +98,105 @@ export const appRouter = router({
         };
       }),
 
-    // List all papers for the current user
+    // List all papers enriched with lightweight audit/meta badges
     list: protectedProcedure.query(async ({ ctx }) => {
       const papersList = await getPapersByUserId(ctx.user.id);
-      return papersList.map(paper => ({
-        ...paper,
-        keywords: parseJsonArray(paper.keywords),
-        directions: parseJsonArray(paper.directions),
-        extractedText: undefined,
-      }));
+      const enriched = await Promise.all(
+        papersList.map(async (paper) => {
+          const analyses = await getAnalysesByPaperId(paper.id);
+          const meta = safeJsonParse<PaperMeta | null>(analyses.find((a) => a.direction === META_DIRECTION)?.content, null);
+          const audit = safeJsonParse<AuditReport | null>(analyses.find((a) => a.direction === AUDIT_DIRECTION)?.content, null);
+          const params = safeJsonParse<StructuredParams | null>(analyses.find((a) => a.direction === PARAMS_DIRECTION)?.content, null);
+          return {
+            ...paper,
+            keywords: parseJsonArray(paper.keywords),
+            directions: parseJsonArray(paper.directions),
+            extractedText: undefined,
+            reproducibilityScore: audit?.overallScore ?? null,
+            reproducibilityGrade: audit?.grade ?? null,
+            sourceType: meta?.sourceType ?? null,
+            hasSupplement: meta?.hasSupplement ?? false,
+            software: params?.software ?? meta?.preScan?.software.slice(0, 4).map((s) => s.name) ?? [],
+            functionals: params?.functionals ?? meta?.preScan?.functionals.slice(0, 3).map((f) => f.name) ?? [],
+            isDemo: meta?.isDemo ?? false,
+          };
+        })
+      );
+      return enriched;
     }),
 
-    // Get analyses for a paper
+    // Visible analyses only (hides reserved internal JSON rows like __params__/__audit__/__qa__/__meta__)
     getAnalyses: protectedProcedure
       .input(z.object({ paperId: z.number() }))
       .query(async ({ input, ctx }) => {
         const paper = await getPaperById(input.paperId);
         if (!paper || paper.userId !== ctx.user.id) return [];
 
-        return await getAnalysesByPaperId(input.paperId);
+        const rows = await getAnalysesByPaperId(input.paperId);
+        return rows.filter((a) => !isInternalArtifactDirection(a.direction));
       }),
 
-    // 删除论文（含其全部章节）
+    // Unified v2.0 workbench bundle (1 query instead of 5!)
+    getBundle: protectedProcedure
+      .input(z.object({ paperId: z.number() }))
+      .query(async ({ input, ctx }) => {
+        const paper = await getPaperById(input.paperId);
+        if (!paper || paper.userId !== ctx.user.id) return null;
+
+        const all = await getAnalysesByPaperId(input.paperId);
+        const visibleAnalyses = all.filter((a) => !isInternalArtifactDirection(a.direction));
+        const meta = safeJsonParse<PaperMeta | null>(all.find((a) => a.direction === META_DIRECTION)?.content, null);
+        const params = safeJsonParse<StructuredParams | null>(all.find((a) => a.direction === PARAMS_DIRECTION)?.content, null);
+        const audit = safeJsonParse<AuditReport | null>(all.find((a) => a.direction === AUDIT_DIRECTION)?.content, null);
+        const qa = safeJsonParse<QaMessage[]>(all.find((a) => a.direction === QA_DIRECTION)?.content, []);
+
+        return {
+          paper: {
+            ...paper,
+            keywords: parseJsonArray(paper.keywords),
+            directions: parseJsonArray(paper.directions),
+            extractedText: undefined,
+          },
+          analyses: visibleAnalyses,
+          meta,
+          params,
+          audit,
+          qa,
+        };
+      }),
+
+    // Multi-paper comparison profiles
+    getCompareProfiles: protectedProcedure
+      .input(z.object({ ids: z.array(z.number()).min(1).max(6) }))
+      .query(async ({ input, ctx }) => {
+        const profiles: ComparePaperProfile[] = [];
+        for (const id of input.ids) {
+          const paper = await getPaperById(id);
+          if (!paper || paper.userId !== ctx.user.id) continue;
+          const analyses = await getAnalysesByPaperId(id);
+          profiles.push(buildCompareProfile(paper, analyses));
+        }
+        return profiles;
+      }),
+
+    // AI cross-paper synthesis
+    synthesizeCompare: protectedProcedure
+      .input(z.object({ ids: z.array(z.number()).min(2).max(6) }))
+      .mutation(async ({ input, ctx }) => {
+        const profiles: ComparePaperProfile[] = [];
+        for (const id of input.ids) {
+          const paper = await getPaperById(id);
+          if (!paper || paper.userId !== ctx.user.id) continue;
+          const analyses = await getAnalysesByPaperId(id);
+          profiles.push(buildCompareProfile(paper, analyses));
+        }
+        if (profiles.length < 2) throw new Error("至少需要 2 篇有权访问的论文进行对比");
+        const cfg = parseLlmConfigFromHeaders(ctx.req.headers);
+        const synthesis = await synthesizePaperComparison(profiles, cfg);
+        return { synthesis };
+      }),
+
+    // Delete paper and all associated analyses/artifacts
     delete: protectedProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input, ctx }) => {
@@ -85,7 +206,7 @@ export const appRouter = router({
         return { success: true as const };
       }),
 
-    // 重新生成某一节（失败方向/总览修复，不用整篇重来）
+    // Regenerate a single direction or overview section
     retryDirection: protectedProcedure
       .input(z.object({ paperId: z.number(), analysisId: z.number() }))
       .mutation(async ({ input, ctx }) => {
@@ -99,6 +220,42 @@ export const appRouter = router({
         }
         const cfg = parseLlmConfigFromHeaders(ctx.req.headers);
         await retryOneAnalysis(input.analysisId, cfg);
+        return { success: true as const };
+      }),
+
+    // Re-run deterministic audit & optional LLM parameter re-extraction
+    rerunAudit: protectedProcedure
+      .input(z.object({ paperId: z.number(), withLlm: z.boolean().optional() }))
+      .mutation(async ({ input, ctx }) => {
+        const paper = await getPaperById(input.paperId);
+        if (!paper || paper.userId !== ctx.user.id) throw new Error("论文不存在或无权操作");
+        const cfg = parseLlmConfigFromHeaders(ctx.req.headers);
+        return await rerunParamsAndAudit(input.paperId, cfg, { withLlm: input.withLlm });
+      }),
+
+    // Multi-turn follow-up Q&A grounded in retrieved passages from paper (+ SI)
+    askQuestion: protectedProcedure
+      .input(z.object({ paperId: z.number(), question: z.string().min(2).max(2000) }))
+      .mutation(async ({ input, ctx }) => {
+        const paper = await getPaperById(input.paperId);
+        if (!paper || paper.userId !== ctx.user.id) throw new Error("论文不存在或无权操作");
+        const cfg = parseLlmConfigFromHeaders(ctx.req.headers);
+        return await answerPaperQuestion(input.paperId, input.question, cfg);
+      }),
+
+    // Clear Q&A conversation for a paper
+    clearQa: protectedProcedure
+      .input(z.object({ paperId: z.number() }))
+      .mutation(async ({ input, ctx }) => {
+        const paper = await getPaperById(input.paperId);
+        if (!paper || paper.userId !== ctx.user.id) throw new Error("论文不存在或无权操作");
+        await upsertAnalysisByDirection(input.paperId, QA_DIRECTION, {
+          directionCn: "追问记录",
+          summary: "0 轮对话",
+          content: "[]",
+          status: "completed",
+          orderIndex: -97,
+        });
         return { success: true as const };
       }),
   }),

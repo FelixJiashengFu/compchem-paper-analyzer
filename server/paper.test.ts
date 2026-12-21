@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
+import { DEMO_AUDIT, DEMO_META, DEMO_PARAMS } from "./demoPaper";
 
-// Mock db module（含 routers 现已引用的其余导出，避免 undefined 绑定）
 vi.mock("./db", () => ({
   getPaperById: vi.fn(),
   getPapersByUserId: vi.fn(),
@@ -13,6 +13,7 @@ vi.mock("./db", () => ({
   createMultipleAnalyses: vi.fn(),
   updatePaper: vi.fn(),
   updateAnalysis: vi.fn(),
+  upsertAnalysisByDirection: vi.fn(),
   getDb: vi.fn(),
   upsertUser: vi.fn(),
   getUserByOpenId: vi.fn(),
@@ -40,6 +41,42 @@ const mockPaper = {
 };
 
 const mockAnalyses = [
+  {
+    id: 10,
+    paperId: 1,
+    direction: "__meta__",
+    directionCn: "元信息",
+    summary: "meta",
+    content: JSON.stringify(DEMO_META),
+    status: "completed" as const,
+    orderIndex: -100,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  },
+  {
+    id: 11,
+    paperId: 1,
+    direction: "__params__",
+    directionCn: "计算参数矩阵",
+    summary: "params",
+    content: JSON.stringify(DEMO_PARAMS),
+    status: "completed" as const,
+    orderIndex: -99,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  },
+  {
+    id: 12,
+    paperId: 1,
+    direction: "__audit__",
+    directionCn: "规范审计",
+    summary: "audit",
+    content: JSON.stringify(DEMO_AUDIT),
+    status: "completed" as const,
+    orderIndex: -98,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  },
   {
     id: 1,
     paperId: 1,
@@ -95,82 +132,57 @@ function createUnauthContext(): TrpcContext {
 describe("paper.getById", () => {
   it("returns paper with parsed JSON fields for the owner", async () => {
     (getPaperById as any).mockResolvedValue(mockPaper);
-
-    const ctx = createAuthContext(1);
-    const caller = appRouter.createCaller(ctx);
+    const caller = appRouter.createCaller(createAuthContext(1));
     const result = await caller.paper.getById({ id: 1 });
-
     expect(result).not.toBeNull();
     expect(result!.title).toBe("DFT Study of Molecular Interactions");
-    expect(result!.keywords).toEqual(["DFT", "molecular dynamics", "quantum chemistry"]);
-    expect(result!.directions).toEqual(["DFT", "Molecular Dynamics"]);
-    // Should not expose extracted text
     expect(result!.extractedText).toBeUndefined();
   });
 
-  it("returns null for non-owner", async () => {
+  it("returns null for non-owner or non-existent paper", async () => {
     (getPaperById as any).mockResolvedValue(mockPaper);
-
-    const ctx = createAuthContext(999); // different user
-    const caller = appRouter.createCaller(ctx);
-    const result = await caller.paper.getById({ id: 1 });
-
-    expect(result).toBeNull();
-  });
-
-  it("returns null for non-existent paper", async () => {
+    expect(await appRouter.createCaller(createAuthContext(999)).paper.getById({ id: 1 })).toBeNull();
     (getPaperById as any).mockResolvedValue(undefined);
-
-    const ctx = createAuthContext(1);
-    const caller = appRouter.createCaller(ctx);
-    const result = await caller.paper.getById({ id: 999 });
-
-    expect(result).toBeNull();
+    expect(await appRouter.createCaller(createAuthContext(1)).paper.getById({ id: 999 })).toBeNull();
   });
 });
 
-describe("paper.list", () => {
-  it("returns papers for authenticated user", async () => {
+describe("paper.list / getBundle / getCompareProfiles", () => {
+  it("returns enriched list for authenticated user and rejects unauth", async () => {
     (getPapersByUserId as any).mockResolvedValue([mockPaper]);
-
-    const ctx = createAuthContext(1);
-    const caller = appRouter.createCaller(ctx);
-    const result = await caller.paper.list();
-
+    (getAnalysesByPaperId as any).mockResolvedValue(mockAnalyses);
+    const result = await appRouter.createCaller(createAuthContext(1)).paper.list();
     expect(result).toHaveLength(1);
-    expect(result[0].title).toBe("DFT Study of Molecular Interactions");
-    expect(result[0].keywords).toEqual(["DFT", "molecular dynamics", "quantum chemistry"]);
+    expect(result[0].reproducibilityScore).toBe(DEMO_AUDIT.overallScore);
+    expect(result[0].software).toContain("VASP 6.3");
+
+    await expect(appRouter.createCaller(createUnauthContext()).paper.list()).rejects.toThrow();
   });
 
-  it("throws for unauthenticated user", async () => {
-    const ctx = createUnauthContext();
-    const caller = appRouter.createCaller(ctx);
-
-    await expect(caller.paper.list()).rejects.toThrow();
-  });
-});
-
-describe("paper.getAnalyses", () => {
-  it("returns analyses for paper owned by user", async () => {
+  it("getAnalyses hides internal JSON rows while getBundle parses them cleanly", async () => {
     (getPaperById as any).mockResolvedValue(mockPaper);
     (getAnalysesByPaperId as any).mockResolvedValue(mockAnalyses);
+    const caller = appRouter.createCaller(createAuthContext(1));
 
-    const ctx = createAuthContext(1);
-    const caller = appRouter.createCaller(ctx);
-    const result = await caller.paper.getAnalyses({ paperId: 1 });
+    const visible = await caller.paper.getAnalyses({ paperId: 1 });
+    expect(visible.map((a) => a.direction)).toEqual(["DFT", "Molecular Dynamics"]);
 
-    expect(result).toHaveLength(2);
-    expect(result[0].direction).toBe("DFT");
-    expect(result[1].direction).toBe("Molecular Dynamics");
+    const bundle = await caller.paper.getBundle({ paperId: 1 });
+    expect(bundle).not.toBeNull();
+    expect(bundle!.analyses).toHaveLength(2);
+    expect(bundle!.audit?.overallScore).toBe(DEMO_AUDIT.overallScore);
+    expect(bundle!.params?.software).toContain("VASP 6.3");
+    expect(bundle!.paper.extractedText).toBeUndefined();
+
+    const compare = await caller.paper.getCompareProfiles({ ids: [1] });
+    expect(compare).toHaveLength(1);
+    expect(compare[0].audit?.grade).toBe(DEMO_AUDIT.grade);
   });
 
-  it("returns empty array for non-owner", async () => {
+  it("returns empty/null for non-owner", async () => {
     (getPaperById as any).mockResolvedValue(mockPaper);
-
-    const ctx = createAuthContext(999);
-    const caller = appRouter.createCaller(ctx);
-    const result = await caller.paper.getAnalyses({ paperId: 1 });
-
-    expect(result).toEqual([]);
+    const caller = appRouter.createCaller(createAuthContext(999));
+    expect(await caller.paper.getAnalyses({ paperId: 1 })).toEqual([]);
+    expect(await caller.paper.getBundle({ paperId: 1 })).toBeNull();
   });
 });

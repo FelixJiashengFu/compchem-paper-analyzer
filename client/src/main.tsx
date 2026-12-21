@@ -7,6 +7,7 @@ import superjson from "superjson";
 import App from "./App";
 import { getLoginUrl } from "./const";
 import { buildLlmHeaders } from "@/lib/llmConfig";
+import "katex/dist/katex.min.css";
 import "./index.css";
 
 const queryClient = new QueryClient();

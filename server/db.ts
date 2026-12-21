@@ -14,6 +14,7 @@ import {
   localGetUserByOpenId,
   localUpdateAnalysis,
   localUpdatePaper,
+  localUpsertAnalysisByDirection,
 } from "./localStore";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -193,4 +194,40 @@ export async function createMultipleAnalyses(analysesList: InsertAnalysis[]): Pr
 
   if (analysesList.length === 0) return;
   await db.insert(analyses).values(analysesList);
+}
+
+export async function upsertAnalysisByDirection(
+  paperId: number,
+  direction: string,
+  data: {
+    directionCn?: string | null;
+    summary?: string | null;
+    content?: string | null;
+    status: Analysis["status"];
+    orderIndex: number;
+  }
+): Promise<number> {
+  if (ENV.isLocalMode) {
+    return localUpsertAnalysisByDirection(paperId, direction, data);
+  }
+  const existing = (await getAnalysesByPaperId(paperId)).find((a) => a.direction === direction);
+  if (existing) {
+    await updateAnalysis(existing.id, {
+      directionCn: data.directionCn ?? existing.directionCn,
+      summary: data.summary ?? existing.summary,
+      content: data.content ?? existing.content,
+      status: data.status,
+      orderIndex: data.orderIndex,
+    });
+    return existing.id;
+  }
+  return await createAnalysis({
+    paperId,
+    direction,
+    directionCn: data.directionCn ?? null,
+    summary: data.summary ?? null,
+    content: data.content ?? null,
+    status: data.status,
+    orderIndex: data.orderIndex,
+  });
 }

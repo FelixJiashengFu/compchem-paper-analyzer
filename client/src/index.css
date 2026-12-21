@@ -267,14 +267,56 @@
   color: oklch(0.9 0.01 280);
 }
 
-/* 打印：只留报告正文，白底黑字 */
+.markdown-table-wrap {
+  overflow-x: auto;
+  margin: 0.75rem 0;
+}
+
+.markdown-content li.task-list-item {
+  list-style: none;
+  position: relative;
+  padding-left: 1.5rem;
+  margin-left: -1.1rem;
+  display: block;
+}
+
+.markdown-content li.task-list-item > input[type="checkbox"] {
+  accent-color: oklch(0.65 0.18 175);
+  position: absolute;
+  left: 0;
+  top: 0.35rem;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0;
+}
+
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  line-height: 1.25;
+  padding-right: 2rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.65rem center;
+}
+
+.print-only {
+  display: none;
+}
+
+/* 打印：输出完整报告（所有章节+审计+参数矩阵），白底黑字 */
 @media print {
   body { background: #ffffff !important; color: #111111 !important; }
   .no-print, nav { display: none !important; }
+  .print-only { display: block !important; color: #111111 !important; }
+  .print-only section { page-break-inside: avoid; margin-bottom: 1.5rem; }
   .glass-card { background: #ffffff !important; border: none !important; box-shadow: none !important; backdrop-filter: none !important; }
-  .markdown-content p, .markdown-content li, .markdown-content strong { color: #222222 !important; }
+  .markdown-content p, .markdown-content li, .markdown-content strong, .markdown-content td { color: #222222 !important; }
   .markdown-content h1, .markdown-content h2, .markdown-content h3, .markdown-content h4, .markdown-content th { color: #111111 !important; }
+  .markdown-content th { background: #f3f4f6 !important; }
+  .markdown-content th, .markdown-content td { border-color: #cbd5e1 !important; }
+  .markdown-content blockquote { background: #f8fafc !important; color: #334155 !important; }
   .markdown-content code { color: #0f766e !important; background: #f3f4f6 !important; }
-  .markdown-content pre { background: #f3f4f6 !important; }
+  .markdown-content pre { background: #f3f4f6 !important; border-color: #cbd5e1 !important; }
   .markdown-content pre code { color: #111111 !important; }
 }
