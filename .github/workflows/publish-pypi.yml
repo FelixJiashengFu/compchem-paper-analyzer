@@ -1,0 +1,40 @@
+name: Publish verified release files to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GitHub Release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository == 'FelixJiashengFu/compchem-paper-analyzer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Only publish previously verified files. Never execute code from the release.
+      - name: Verify wheel and sdist against the hashes reviewed on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          stem="compchem_paper_analyzer-${TAG#v}"
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/pypi/$TAG.sha256?ref=$GITHUB_SHA" \
+            -H "Accept: application/vnd.github.raw+json" > expected.sha256
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern "$stem-py3-none-any.whl" --pattern "$stem.tar.gz"
+          cd dist
+          test -f "$stem-py3-none-any.whl" && test -f "$stem.tar.gz"
+          sha256sum "$stem-py3-none-any.whl" "$stem.tar.gz" | diff -u ../expected.sha256 -
+      - name: Publish via PyPI Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
