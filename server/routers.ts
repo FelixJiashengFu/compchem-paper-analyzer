@@ -20,6 +20,7 @@ import {
 import { parseLlmConfigFromHeaders } from "./llmProvider";
 import { ENV } from "./_core/env";
 import { isLocalPersistenceEnabled } from "./localStore";
+import { reviewSkills, skillCatalog } from "../shared/reviewSkills";
 import {
   AUDIT_DIRECTION,
   META_DIRECTION,
@@ -163,6 +164,18 @@ export const appRouter = router({
           audit,
           qa,
         };
+      }),
+
+    // Run against the stored paper + SI; keep the full text off the wire.
+    reviewMethods: protectedProcedure
+      .input(z.object({
+        paperId: z.number().int().positive(),
+        skills: z.array(z.enum(skillCatalog.map((skill) => skill.id))).max(skillCatalog.length).default([]),
+      }))
+      .query(async ({ input, ctx }) => {
+        const paper = await getPaperById(input.paperId);
+        if (!paper || paper.userId !== ctx.user.id || !paper.extractedText?.trim()) return null;
+        return reviewSkills(paper.extractedText, input.skills);
       }),
 
     // Multi-paper comparison profiles

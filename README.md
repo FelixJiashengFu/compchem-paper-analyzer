@@ -1,4 +1,59 @@
-# CompChem Analyzer v2.1 · 计算化学论文深度解析工作台
+# CompChem Analyzer v2.2 · 计算化学论文深度解析工作台
+
+## 选择入口
+
+| 使用场景 | 入口 |
+|---|---|
+| 快速审读 | 浏览器打开 `CompChem-Review.html`，或访问网站 `/review`。可粘贴正文和 SI，试用 DFT + MD 示例，无需模型密钥。 |
+| 已导入网页的论文 | 在论文页点「专项审读」或按 `5`。服务器只对当前用户拥有的论文返回匹配片段。 |
+| Python、命令行与 MCP | 见 [安装、工具和 Python 示例](README.pypi.md)。离线规则引擎随 wheel 分发，安装后无需 Node.js。 |
+| 便携技能 | 从 [skills](skills) 或技能 ZIP 中复制所需的整个 `compchem-*` 目录到客户端的技能目录。 |
+
+### 8 个方向，40 项双语核对
+
+每个技能按方法提出 5 个问题，展示所在文档、可用页码、章节及候选引文。可切换中英文问题、只看未匹配项、导出完整 Markdown 清单。自动模式按正文和补充材料识别方向，手动模式可多选。规则会漏掉图表和改写表达，遇到未匹配项请回到原文核对。
+
+| 技能 ID | 审读重点 |
+|---|---|
+| [compchem-periodic-dft](skills/compchem-periodic-dft/SKILL.md) | 周期模型、赝势、截断能、k 点与收敛 |
+| [compchem-molecular-qc](skills/compchem-molecular-qc/SKILL.md) | 分子量化、基组、电子态、溶剂及热校正 |
+| [compchem-md](skills/compchem-md/SKILL.md) | 力场、时间步长、平衡与生产、独立重复 |
+| [compchem-free-energy](skills/compchem-free-energy/SKILL.md) | 集体变量、偏置、窗口重叠与统计误差 |
+| [compchem-mlip](skills/compchem-mlip/SKILL.md) | 参考数据、数据划分、验证和适用范围 |
+| [compchem-spectroscopy](skills/compchem-spectroscopy/SKILL.md) | 激发态、光谱归属、展宽与实验对照 |
+| [compchem-gcmc](skills/compchem-gcmc/SKILL.md) | 吸附模型、逸度、采样与吸附量口径 |
+| [compchem-transition-state](skills/compchem-transition-state/SKILL.md) | 反应路径、过渡态验证与势垒基准 |
+
+### 安装 MCP
+
+支持 MCPB 0.4 和 uv 运行时的客户端可以导入 `.mcpb`，首次启动需要下载依赖。其他客户端可先安装 wheel，再按 [JSON 示例](examples/mcp.json) 或 [Codex TOML 示例](examples/codex.toml) 配置 `compchem-paper-mcp` 的绝对路径。默认只接收调用中提供的文本。需要按路径读论文时，单独指定服务端环境变量 `COMPCHEM_PAPER_ROOT` 为专用论文目录。返回给宿主的引文可能被宿主发送到模型，使用未公开数据前请确认宿主配置。
+
+### 从源码构建发行文件
+
+开发环境建议 Node.js 22、pnpm 10.4.1 和 Python 3.12，构建脚本要求 Python 3.11 以上。以下命令在仓库根目录和已激活的 Python 虚拟环境中执行。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm test
+pnpm check
+pnpm build
+pnpm build:review
+pnpm build:engine
+python -m pip install build twine pytest
+python -m build --outdir artifacts
+python -m twine check --strict artifacts/*.whl artifacts/*.tar.gz
+python -m pip install ./artifacts/compchem_paper_analyzer-2.2.0-py3-none-any.whl
+python -m pytest -q
+python scripts/package_mcp.py
+compchem-paper analyze examples/paper.txt --si examples/si.txt --format md
+compchem-paper verify examples/paper.txt examples/claims.json
+```
+
+单文件审读页在 `dist/CompChem-Review.html`，wheel、sdist、MCPB 和技能包在 `artifacts/`。源仓库中的 TypeScript 规则变动后请重跑 `build:engine` 再打包。sdist 内已带引擎。从 wheel 构建的 MCPB 不依赖本项目已上传 PyPI。CI 只生成构件，不自动发布。
+
+示例的 3 项数值声明仅第 1 项匹配。第 2 项符号相反，第 3 项单位错误。规则检查局部数字与相邻单位，仍须人工核对每个数字的物理含义。
+
+## 网页工作台
 
 > 上传一篇计算化学论文（PDF / DOCX + 可选 **Supporting Information 补充材料** / 粘贴文本 / arXiv / **DOI**），
 > 自动执行**零成本领域预扫描、六维可复现性审计与文内矛盾检测**、**结构化计算参数矩阵提取与数值原文核验**、
@@ -24,7 +79,7 @@ LOCAL_MODE=1 pnpm dev        # 打开 http://localhost:3000
    - 国际模型：**OpenAI**、**Anthropic Claude（原生 Messages API）**、**Google Gemini**、**OpenRouter**
    - 本地部署：**Ollama（免 Key）**、任意 **OpenAI 兼容自定义端点**（vLLM / LM Studio / OneAPI）
    - 支持单独指定 **快速提取模型（Fast）** 与 **上下文预算（12k / 24k / 48k / 96k 字符）**。
-2. 或者直接点 **「一键体验完整 v2.0 示例（免 Key）」** —— 内置 UiO-66 吸附演示论文，直接呈现六维审计评分、参数矩阵、定量核验、可勾选复现清单、示范追问与工具箱。
+2. 或者直接点 **「先看示例论文（免 Key）」** —— 内置 UiO-66 吸附演示论文，直接呈现六维审计评分、参数矩阵、定量核验、可勾选复现清单、示范追问与工具箱。
 3. 导入真实论文：主论文 + **可选 SI** 拖拽上传、粘贴文本、**arXiv**（PDF → HTML5 → 摘要三级降级）、或 **DOI**（Crossref + OpenAlex 开放获取 PDF）。
 
 > 本地模式默认原子持久化至 `.local-data/store.json`（已加入 `.gitignore`），重启服务文献库与追问记录不会丢失；
@@ -32,7 +87,7 @@ LOCAL_MODE=1 pnpm dev        # 打开 http://localhost:3000
 
 ---
 
-## 🚀 v2.0 核心能力矩阵
+## 🚀 核心能力矩阵
 
 | 模块 | 能力 |
 |---|---|
@@ -45,7 +100,7 @@ LOCAL_MODE=1 pnpm dev        # 打开 http://localhost:3000
 | **原文溯源追问助手** | 多轮对话自动跨语言检索正文 + SI 片段（带页码出处折叠查看），支持快捷审稿/输入卡骨架提示词，对话历史随论文持久保存 |
 | **多论文横向对比 (`/compare`)** | 文献库多选 2–6 篇论文，横向对照软件/泛函/色散/基组/力场/审计分，提供 **Recharts 分组柱状图** + **AI 交叉对比综述** + 一键导出对比 Markdown |
 | **离线计算化学工具箱** | 内置 `CODATA` 精确常数工具：能量/波数/波长全单位换算、Eyring 过渡态速率常数与半衰期、Boltzmann 布局比、MD/PBC 最小镜像与步长自检、Monkhorst-Pack k 点网格估算器，以及 **VASP / Quantum ESPRESSO / LAMMPS / Gaussian 16 / ORCA 6 复现输入卡骨架生成器** |
-| **工程化与快捷键** | GitHub Actions 自动 CI（`test` / `check` / `build`）、Vite 分包加载；工作台支持快捷键 `1`–`4` 秒切面板、`j`/`k` 切换章节、一键复制 BibTeX 与「对比其他论文」快捷跳转 |
+| **工程化与快捷键** | GitHub Actions 自动 CI（`test` / `check` / `build`）、Vite 分包加载；工作台支持快捷键 `1`–`5` 秒切面板、`j`/`k` 切换章节、一键复制 BibTeX 与「对比其他论文」快捷跳转 |
 | **多格式导出 & 全篇打印** | 完整报告 **Markdown (`.md`)**、独立离线 **HTML (`.html`，XSS 安全转义)**、**JSON 数据包**、**BibTeX (`.bib`)**、**参数表 CSV**；**打印全篇**自动输出所有章节 + 审计 + 参数矩阵（白底学术版式） |
 
 ---
@@ -75,7 +130,7 @@ client/src/
   components/CompChemLab.tsx       离线计算化学验算工具箱
   components/PaperQaPanel.tsx      原文溯源多轮追问面板
   pages/Home.tsx                   四入口（上传+SI / 文本 / arXiv / DOI）+ 示例体验
-  pages/AnalysisPage.tsx           v2.0 深度解析工作台（审计/参数/精读/追问/工具箱/全篇打印）
+  pages/AnalysisPage.tsx           v2.2 深度解析工作台（审计/参数/精读/追问/工具箱/专项审读/全篇打印）
   pages/HistoryPage.tsx            文献库（搜索/筛选/多选对比/行内删除确认）
   pages/ComparePage.tsx            多论文方法学对比矩阵 + AI 综述
 ```

@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { generateInputDeck } from "../shared/inputTemplates";
 import { DEMO_PARAMS, DEMO_PRE_SCAN } from "./demoPaper";
+import { scanCompChemPaper } from "./compchemExtractor";
 
 describe("generateInputDeck", () => {
+  it("keeps fractional Ry cutoffs and short trajectories without guessing D3 damping", () => {
+    const scan = scanCompChemPaper("DFT-D3. ecutwfc 45.5 Ry. Production 2 ps, timestep 1 fs.");
+    expect(generateInputDeck("qe", scan).content).toContain("ecutwfc   = 45.5  !");
+    expect(generateInputDeck("lammps", scan).content).toContain("run             2000");
+    expect(generateInputDeck("orca", scan).content).not.toContain("D3BJ");
+    expect(generateInputDeck("vasp", scan).notes.join(" ")).toContain("阻尼");
+  });
   it("基于示例论文预扫描参数生成 VASP / QE / LAMMPS / Gaussian / ORCA 骨架", () => {
     const vasp = generateInputDeck("vasp", DEMO_PRE_SCAN, DEMO_PARAMS);
     expect(vasp.content).toContain("ENCUT  = 520");

@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getLoginUrl } from "@/const";
 import { useState, useEffect, useCallback } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import {
   Upload,
   FileText,
@@ -21,6 +21,7 @@ import {
   BookMarked,
   Database,
   Paperclip,
+  ListChecks,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import {
@@ -49,7 +50,7 @@ function Watermark() {
           Computational Chemistry
         </p>
         <p className="text-[10px] md:text-xs font-light tracking-[0.3em] uppercase text-white/30 mt-0.5">
-          Deep Analysis Platform v2.1
+          Deep Analysis Platform v2.2
         </p>
       </div>
     </>
@@ -232,6 +233,9 @@ function MainDashboard({ onReconfigure }: { onReconfigure: () => void }) {
           <Button variant="ghost" onClick={handleDemo} disabled={busy} className="mt-3 text-accent w-full">
             <Sparkles className="w-4 h-4 mr-2" /> 免登录看示例论文
           </Button>
+          <Link href="/review" className="mt-3 inline-flex items-center gap-2 text-sm text-accent hover:underline">
+            <ListChecks className="size-4" /> 离线专项审读（免登录）
+          </Link>
           {error && <p className="text-xs text-destructive mt-4">{error}</p>}
         </div>
       </div>
@@ -267,7 +271,7 @@ function MainDashboard({ onReconfigure }: { onReconfigure: () => void }) {
           <div>
             <span className="text-sm font-medium text-foreground/90">CompChem Analyzer</span>
             <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono">
-              v2.1
+              v2.2
             </span>
           </div>
         </div>
@@ -329,6 +333,12 @@ function MainDashboard({ onReconfigure }: { onReconfigure: () => void }) {
           {tabBtn("text", "粘贴文本", ClipboardPaste)}
           {tabBtn("arxiv", "arXiv 拉取", Link2)}
           {tabBtn("doi", "DOI 拉取", BookMarked)}
+          <Link
+            href="/review"
+            className="flex items-center gap-1.5 rounded-full border border-accent/40 px-3.5 py-2 text-xs font-medium text-accent hover:bg-accent/10"
+          >
+            <ListChecks className="size-3.5" /> 离线专项审读
+          </Link>
         </div>
 
         {error && (
@@ -524,7 +534,7 @@ function MainDashboard({ onReconfigure }: { onReconfigure: () => void }) {
           disabled={busy}
           className="mt-6 flex items-center gap-2 text-sm text-accent hover:text-accent/80 transition-colors"
         >
-          <FlaskConical className="w-4 h-4" /> 没有论文？一键体验完整 v2.0 示例（免 Key，含审计/参数矩阵/追问）
+          <FlaskConical className="w-4 h-4" /> 体验示例论文（免 Key，含审计、专项审读与追问）
         </button>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mt-12 w-full max-w-5xl">

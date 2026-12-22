@@ -60,7 +60,7 @@ async function startServer() {
     console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
   }
 
-  server.listen(port, () => {
+  server.listen({ port, host: process.env.BIND_HOST }, () => {
     console.log(`Server running on http://localhost:${port}/`);
   });
 }

@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "compchem-paper-analyzer"
+version = "2.2.0"
+description = "Offline computational chemistry paper review, numerical evidence checks, input templates and MCP tools"
+readme = "README.pypi.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{name = "FelixJiashengFu"}]
+keywords = ["computational-chemistry", "mcp", "dft", "molecular-dynamics", "reproducibility"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Chemistry",
+  "Environment :: Console",
+]
+dependencies = [
+  "mini-racer>=0.14.1,<0.15",
+  "pypdf>=6.0,<8",
+  "defusedxml>=0.7.1,<1",
+  "mcp>=1.26,<2",
+  "pydantic>=2.11,<3",
+]
+
+[project.urls]
+Repository = "https://github.com/FelixJiashengFu/compchem-paper-analyzer"
+Issues = "https://github.com/FelixJiashengFu/compchem-paper-analyzer/issues"
+
+[project.scripts]
+compchem-paper = "compchem_paper_analyzer.cli:main"
+compchem-paper-mcp = "compchem_paper_analyzer.mcp_server:main"
+
+[tool.hatch.build]
+artifacts = ["/python/compchem_paper_analyzer/engine.js"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/python/compchem_paper_analyzer", "/skills", "/tests", "/README.pypi.md", "/pyproject.toml", "/hatch_build.py"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/compchem_paper_analyzer"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills" = "compchem_paper_analyzer/skills"
+
+[tool.hatch.build.hooks.custom]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100

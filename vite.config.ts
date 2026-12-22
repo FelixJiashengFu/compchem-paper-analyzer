@@ -77,6 +77,7 @@ function writeToLogFile(source: LogSource, entries: unknown[]) {
 function vitePluginManusDebugCollector(): Plugin {
   return {
     name: "manus-debug-collector",
+    apply: "serve",
 
     transformIndexHtml(html) {
       if (process.env.NODE_ENV === "production") {
@@ -150,7 +151,16 @@ function vitePluginManusDebugCollector(): Plugin {
   };
 }
 
-const plugins = [react(), tailwindcss(), jsxLocPlugin(), vitePluginManusRuntime(), vitePluginManusDebugCollector()];
+const plugins = [
+  react(),
+  tailwindcss(),
+  jsxLocPlugin(),
+  vitePluginManusRuntime(),
+  // Browser and request logs can contain paper excerpts or credentials.
+  ...(process.env.NODE_ENV !== "production" && process.env.MANUS_DEBUG_LOGS === "1"
+    ? [vitePluginManusDebugCollector()]
+    : []),
+];
 
 export default defineConfig({
   plugins,

@@ -147,6 +147,41 @@ describe("paper.getById", () => {
   });
 });
 
+describe("paper.reviewMethods", () => {
+  it("finds evidence in SI and returns only the requested checks and excerpts", async () => {
+    const extractedText = [
+      "Private introduction. " + "Filler. ".repeat(100),
+      "Periodic DFT calculations were carried out in VASP 6.3.",
+      "===== SUPPORTING INFORMATION (SI) =====",
+      "[Page 3]",
+      "The plane-wave cutoff was set to 520 eV.",
+      "MD simulations used the AMBER force field.",
+    ].join("\n");
+    vi.mocked(getPaperById).mockResolvedValue({ ...mockPaper, extractedText });
+    const caller = appRouter.createCaller(createAuthContext());
+    const dft = "compchem-periodic-dft";
+    const all = await caller.paper.reviewMethods({ paperId: 1 });
+    expect(all?.map((item) => item.id)).toEqual(expect.arrayContaining([dft, "compchem-md"]));
+    const selected = await caller.paper.reviewMethods({ paperId: 1, skills: [dft] });
+    expect(selected?.map((item) => item.id)).toEqual([dft]);
+    expect(selected?.[0].checks.some((check) =>
+      check.evidence?.includes("520 eV") && check.source?.includes("SI")
+    )).toBe(true);
+    expect(JSON.stringify(selected)).not.toContain("Private introduction");
+  });
+
+  it("guards ownership, rejects unknown topics and handles papers without text", async () => {
+    vi.mocked(getPaperById).mockResolvedValue(mockPaper);
+    const query = { paperId: 1 };
+    await expect(appRouter.createCaller(createUnauthContext()).paper.reviewMethods(query)).rejects.toThrow();
+    expect(await appRouter.createCaller(createAuthContext(999)).paper.reviewMethods(query)).toBeNull();
+    const caller = appRouter.createCaller(createAuthContext());
+    await expect(caller.paper.reviewMethods({ ...query, skills: ["unknown"] })).rejects.toThrow();
+    vi.mocked(getPaperById).mockResolvedValue({ ...mockPaper, extractedText: "  " });
+    expect(await caller.paper.reviewMethods(query)).toBeNull();
+  });
+});
+
 describe("paper.list / getBundle / getCompareProfiles", () => {
   it("returns enriched list for authenticated user and rejects unauth", async () => {
     (getPapersByUserId as any).mockResolvedValue([mockPaper]);

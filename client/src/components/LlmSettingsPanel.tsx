@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -8,6 +9,7 @@ import {
   Eye,
   EyeOff,
   Key,
+  ListChecks,
   Loader2,
   Sparkles,
   Wifi,
@@ -152,6 +154,19 @@ export function LlmSettingsPanel({
       </div>
 
       <div className="space-y-4">
+        {!compact && (
+          <Link
+            href="/review"
+            className="flex items-center gap-3 rounded-xl border border-accent/30 bg-accent/10 p-3 hover:bg-accent/15 transition-colors"
+          >
+            <ListChecks className="size-5 text-accent shrink-0" />
+            <span className="flex-1">
+              <span className="block text-sm font-medium text-accent">离线专项审读 · 免 Key</span>
+              <span className="block text-xs mt-1 text-muted-foreground">粘贴方法段，查找原文依据，导出审稿问题。</span>
+            </span>
+            <ArrowRight className="size-4 text-accent" />
+          </Link>
+        )}
         <div>
           <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
             模型服务商（11 种预设）

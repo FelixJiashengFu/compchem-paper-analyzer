@@ -111,7 +111,19 @@ temp/
 
 # Local-mode persisted research library
 .local-data/
+.manus-logs/
 
 # Manus version file (auto-generated, not part of source)
 client/public/__manus__/version.json
 .project-config.json
+
+# Python and generated distribution files
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+python/compchem_paper_analyzer/engine.js
+python/compchem_paper_analyzer/skills/
+artifacts/

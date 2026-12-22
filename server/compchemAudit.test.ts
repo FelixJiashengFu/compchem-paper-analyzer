@@ -4,6 +4,15 @@ import { runCompChemAudit } from "./compchemAudit";
 import { DEMO_AUDIT, DEMO_PAPER_TEXT } from "./demoPaper";
 
 describe("runCompChemAudit", () => {
+  it("recognizes integration steps but does not infer MD from a GCMC force field alone", () => {
+    const paperText = "Molecular dynamics used a 2 fs integration step. Standard error was reported.";
+    const preScan = scanCompChemPaper(paperText);
+    expect(preScan.mdTimestepFsValues).toEqual([2]);
+    expect(preScan.hasErrorBars).toBe(true);
+    expect(runCompChemAudit({ paperText, preScan }).checks.some(c => c.id === "md-timestep")).toBe(true);
+    const gcmc = "GCMC used UFF in RASPA.";
+    expect(runCompChemAudit({ paperText: gcmc, preScan: scanCompChemPaper(gcmc) }).checks.some(c => c.id === "md-timestep")).toBe(false);
+  });
   it("检测缺失色散修正、低截断能、纯 GGA 带隙预警与 PBC 违反最小镜像", () => {
     const badText = `
       Periodic DFT calculations in VASP with PBE functional, cutoff 260 eV, to study the band gap and charge transfer of Fe oxide.

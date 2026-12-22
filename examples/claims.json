@@ -1,0 +1,5 @@
+[
+  {"metric":"Adsorption energy","value":"-0.34","unit":"eV"},
+  {"metric":"Opposite sign (negative control)","value":"0.34","unit":"eV"},
+  {"metric":"Incorrect unit (negative control)","value":"520","unit":"meV"}
+]

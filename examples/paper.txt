@@ -1,0 +1,8 @@
+[Page 3]
+Computational Methods
+Synthetic demonstration for testing. These are fictional values.
+Periodic DFT calculations used VASP 6.3, PAW and PBE-D3(BJ). The plane-wave cutoff was 520 eV.
+Molecular dynamics simulations used GROMACS 2023 with the OPLS-AA force field and an NVT ensemble at 300 K.
+[Page 4]
+Results
+The adsorption energy was −0.34 eV.

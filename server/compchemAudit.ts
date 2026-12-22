@@ -44,9 +44,9 @@ export function runCompChemAudit(params: {
     preScan.hasPeriodicDft ||
     (structuredParams?.functionals.length ?? 0) > 0;
   const hasMd =
+    /\bmolecular\s+dynamics\b|\b(?:ai)?md\s+simulations?\b|分子动力学/i.test(paperText) ||
     preScan.ensembles.some((e) => ["NVT", "NPT", "NVE", "NpH"].includes(e.name)) ||
-    preScan.mdTimestepFsValues.length > 0 ||
-    preScan.forceFields.length > 0;
+    preScan.mdTimestepFsValues.length > 0;
   const hasGcmc = preScan.ensembles.some((e) => /GCMC/i.test(e.name));
   const hasMlip = preScan.mlPotentials.length > 0;
 
@@ -343,10 +343,10 @@ export function runCompChemAudit(params: {
   checks.push({
     id: "val-error-bars",
     category: "Error & Validation",
-    title: "统计误差棒与独立重复",
+    title: "误差或重复采样的报告线索",
     status: preScan.hasErrorBars ? "pass" : "warn",
     detail: preScan.hasErrorBars
-      ? "检测到误差棒/标准差/独立重复/不确定度评估描述。"
+      ? "检出误差或重复采样的相关表述，仍需核实样本独立性及误差估计方法。"
       : "未检测到明确的误差棒、置信区间或多次独立运行统计。",
     recommendation: preScan.hasErrorBars ? undefined : "对随机采样（MD/MC/ML）结果建议补充 block averaging 或独立种子重复。",
   });

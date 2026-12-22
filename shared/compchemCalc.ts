@@ -152,7 +152,7 @@ export function computeBoltzmannRatio(deltaEv: number, tempK: number): {
     return { ratioN2OverN1: ratio, p1Fraction: 0, p2Fraction: 1 };
   }
   const p1 = 1 / (1 + ratio);
-  return { ratioN2OverN1: ratio, p1Fraction: p1, p2Fraction: 1 - p1 };
+  return { ratioN2OverN1: ratio, p1Fraction: p1, p2Fraction: ratio / (1 + ratio) };
 }
 
 export interface MdPbcCheckResult {
@@ -183,7 +183,7 @@ export function checkMdPbcSanity(params: {
   }
   const summary = minimumImageOk
     ? `满足最小镜像约定（r_cut = ${params.cutoffA} Å < L/2 = ${halfBox.toFixed(2)} Å，余量 ${margin.toFixed(2)} Å）。`
-    : `违反最小镜像约定！r_cut = ${params.cutoffA} Å ≥ L/2 = ${halfBox.toFixed(2)} Å，粒子会与自身周期镜像相互作用！`;
+    : `不满足最小镜像条件（r_cut = ${params.cutoffA} Å ≥ L/2 = ${halfBox.toFixed(2)} Å），需核对相邻周期镜像是否重复计入。`;
   return {
     halfBoxAngstrom: halfBox,
     marginAngstrom: margin,

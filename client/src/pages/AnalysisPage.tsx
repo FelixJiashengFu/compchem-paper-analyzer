@@ -24,6 +24,7 @@ import {
   TableProperties,
   MessageSquare,
   Calculator,
+  ListChecks,
   Paperclip,
   RefreshCw,
   ExternalLink,
@@ -40,10 +41,12 @@ import {
   reportFileName,
 } from "@shared/buildReport";
 import { buildLlmHeaders } from "@/lib/llmConfig";
+import { downloadText } from "@/lib/utils";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { LlmSettingsPanel } from "@/components/LlmSettingsPanel";
 import { CompChemLab } from "@/components/CompChemLab";
 import { PaperQaPanel } from "@/components/PaperQaPanel";
+import { PaperReviewPanel } from "@/components/PaperReviewPanel";
 import type {
   AuditReport,
   CompChemParameterItem,
@@ -66,6 +69,7 @@ type ViewMode =
   | { kind: "audit" }
   | { kind: "params" }
   | { kind: "qa" }
+  | { kind: "review" }
   | { kind: "lab" };
 
 function StatusBadge({ status }: { status: string }) {
@@ -95,16 +99,6 @@ const GRADE_BADGE: Record<string, string> = {
   C: "bg-amber-500/15 text-amber-300 border-amber-500/40",
   D: "bg-red-500/15 text-red-300 border-red-500/40",
 };
-
-function downloadText(content: string, fileName: string, mime = "text/plain;charset=utf-8") {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 function AuditDashboard({
   audit,
@@ -608,7 +602,7 @@ export default function AnalysisPage() {
     onSuccess: invalidate,
   });
 
-  // Keyboard shortcuts: 1-4 jump workbench tabs, j/k navigate chapters
+  // Keyboard shortcuts: 1-5 jump workbench tabs, j/k navigate chapters
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -619,6 +613,7 @@ export default function AnalysisPage() {
       else if (e.key === "2") setView({ kind: "params" });
       else if (e.key === "3") setView({ kind: "qa" });
       else if (e.key === "4") setView({ kind: "lab" });
+      else if (e.key === "5") setView({ kind: "review" });
       else if (e.key === "j" && totalSections > 0) {
         setView((prev) => ({
           kind: "section",
@@ -737,6 +732,7 @@ export default function AnalysisPage() {
       if (!res.ok) throw new Error(data.error || "SI 上传失败");
       setSiMessage(`已合并 SI「${data.supplementFileName}」并更新审计得分（${data.auditGrade} · ${data.auditScore}/100）`);
       invalidate();
+      void utils.paper.reviewMethods.invalidate({ paperId });
     } catch (err) {
       setSiMessage(`SI 上传失败：${err instanceof Error ? err.message : "未知错误"}`);
     } finally {
@@ -1050,7 +1046,7 @@ export default function AnalysisPage() {
         {/* Workspace layout: rock-solid CSS Grid so wide tables/charts never push sidebar above main */}
         <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-6 items-start">
           <aside className="min-w-0 space-y-5">
-            {/* v2.0 Workbench Tools */}
+            {/* Workbench Tools */}
             <div>
               <h3 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground mb-2 px-1">
                 智能工作台
@@ -1080,6 +1076,12 @@ export default function AnalysisPage() {
                     label: "计算化学工具箱",
                     sub: "能量/Eyring/PBC/k点",
                     Icon: Calculator,
+                  },
+                  {
+                    kind: "review" as const,
+                    label: "专项审读",
+                    sub: "原文线索与审稿问题 · 5",
+                    Icon: ListChecks,
                   },
                 ].map(({ kind, label, sub, Icon }) => {
                   const active = view.kind === kind;
@@ -1180,6 +1182,15 @@ export default function AnalysisPage() {
               )}
 
               {view.kind === "lab" && <CompChemLab preScan={meta?.preScan} params={structuredParams} />}
+
+              {view.kind === "review" && (
+                <PaperReviewPanel
+                  key={paperId}
+                  paperId={paperId}
+                  title={paper.title || paper.fileName}
+                  extracting={paper.status === "uploading" || paper.status === "extracting"}
+                />
+              )}
 
               {view.kind === "section" && (
                 <>

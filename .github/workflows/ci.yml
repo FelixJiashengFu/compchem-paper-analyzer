@@ -32,3 +32,34 @@ jobs:
 
       - name: Production build
         run: pnpm build
+
+      - name: Build standalone review page and shared Python engine
+        run: |
+          pnpm build:review
+          pnpm build:engine
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel, test installed CLI and MCP, pack skills
+        run: |
+          python -m pip install build twine pytest
+          python -m build --outdir artifacts
+          python -m twine check --strict artifacts/*.whl artifacts/*.tar.gz
+          python -m pip install artifacts/*.whl
+          python -m pytest -q
+          python scripts/package_mcp.py
+          python -m zipfile -e artifacts/*.mcpb artifacts/unpacked
+          npx --yes @anthropic-ai/mcpb@2.1.2 validate artifacts/unpacked/manifest.json
+          COMPCHEM_TEST_ENTRY="$PWD/artifacts/unpacked/server.py" python -m pytest -q tests/test_stdio.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compchem-packages
+          path: |
+            artifacts/*.whl
+            artifacts/*.tar.gz
+            artifacts/*.mcpb
+            artifacts/*.zip
+            dist/CompChem-Review.html

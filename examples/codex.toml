@@ -1,0 +1,6 @@
+[mcp_servers.compchem]
+command = "compchem-paper-mcp"
+args = []
+# Optionally set an absolute path to an isolated papers directory.
+# [mcp_servers.compchem.env]
+# COMPCHEM_PAPER_ROOT = 'D:\Papers'

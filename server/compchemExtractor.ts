@@ -85,7 +85,7 @@ const FUNCTIONAL_PATTERNS = termList([
   ["PBE0", /\bPBE0\b/g],
   ["HSE06", /\bHSE06\b/gi],
   ["HSE03", /\bHSE03\b/gi],
-  ["B3LYP", /\bB3LYP\b/gi],
+  ["B3LYP", /(?<!CAM-)\bB3LYP\b/gi],
   ["CAM-B3LYP", /\bCAM-B3LYP\b/gi],
   ["BLYP", /\bBLYP\b/g],
   ["BP86", /\bBP86\b/g],
@@ -109,8 +109,9 @@ const FUNCTIONAL_PATTERNS = termList([
 ]);
 
 const DISPERSION_PATTERNS = termList([
-  ["D3(BJ)", /\bD3\s*\(\s*BJ\s*\)|DFT-D3\(BJ\)|PBE-D3\(BJ\)|Grimme['’]?s?\s+D3/gi],
-  ["D3(0)", /\bD3\s*\(\s*0\s*\)|DFT-D3\b/gi],
+  ["D3(BJ)", /\bD3(?:\s*\(\s*BJ\s*\)|BJ\b)/gi],
+  ["D3(0)", /\bD3\s*\(\s*0\s*\)/gi],
+  ["D3 (unspecified)", /\bD3\b(?!\s*\(\s*(?:BJ|0)\s*\))/gi],
   ["D4", /\b(?:DFT-)?D4\b/g],
   ["D2", /\b(?:DFT-)?D2\b/g],
   ["TS (Tkatchenko-Scheffler)", /\bTkatchenko[- ]Scheffler\b|\bvdW-TS\b|\bDFT-TS\b/gi],
@@ -144,8 +145,8 @@ const BASIS_PATTERNS = termList([
 ]);
 
 const POST_HF_PATTERNS = termList([
-  ["CCSD(T)", /\bCCSD\(T\)\b/g],
-  ["DLPNO-CCSD(T)", /\bDLPNO-CCSD\(T\)\b/gi],
+  ["CCSD(T)", /(?<!DLPNO-)\bCCSD\(T\)(?!\w)/gi],
+  ["DLPNO-CCSD(T)", /\bDLPNO-CCSD\(T\)(?!\w)/gi],
   ["CCSD", /\bCCSD(?!\(T\))\b/g],
   ["MP2", /\b(?:RI-|SCS-|DF-)?MP2\b/g],
   ["CASSCF", /\bCASSCF\b/g],
@@ -275,14 +276,14 @@ function extractOpenScienceLinks(text: string): string[] {
 
 function extractNumericHints(text: string): ExtractedNumericHint[] {
   const re =
-    /(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(eV\/[ÅA]|eV|meV|kcal\/mol|kJ\/mol|Hartree|Eh|Ry|fs|ps|ns|µs|us|K|bar|atm|GPa|Å|angstrom|mmol\/g|cm-1|cm⁻¹)/gi;
+    /(?<![\w.+−-])([+−-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+−-]?\d+)?)\s*(eV\/(?:angstrom|[ÅA])|eV|meV|kcal\/mol|kJ\/mol|Hartree|Eh|Ry|fs|ps|ns|µs|us|K|bar|atm|GPa|Å|angstrom|nm|mmol\/g|cm-1|cm⁻¹)(?![a-z])/gi;
   const hints: ExtractedNumericHint[] = [];
   const seen = new Set<string>();
   for (const m of Array.from(text.matchAll(re))) {
     if (hints.length >= 60) break;
     const rawValue = m[1];
     const unit = m[2];
-    const value = Number(rawValue);
+    const value = Number(rawValue.replace(/−/g, "-"));
     if (!Number.isFinite(value)) continue;
     const idx = m.index ?? 0;
     const ctx = text.slice(Math.max(0, idx - 32), Math.min(text.length, idx + m[0].length + 32)).replace(/\s+/g, " ").trim();
@@ -305,7 +306,7 @@ function extractNumericHints(text: string): ExtractedNumericHint[] {
       category = "temperature";
     } else if (["bar", "atm", "gpa"].includes(lowerUnit)) {
       category = "pressure";
-    } else if (["å", "angstrom"].includes(lowerUnit)) {
+    } else if (["å", "angstrom", "nm"].includes(lowerUnit)) {
       category = "distance";
     } else if (["ev", "mev", "kcal/mol", "kj/mol", "hartree", "eh", "ry"].includes(lowerUnit)) {
       category = "energy";
@@ -334,8 +335,8 @@ export function scanCompChemPaper(rawText: string): CompChemPreScan {
   const cutoffEvValues = uniqueNumbers(
     collectNumberMatches(
       text,
-      /(?:cutoff|encut|plane[- ]?wave|energy\s+cut[- ]?off)[^.\n]{0,45}?(\d{2,4}(?:\.\d+)?)\s*(eV)/gi
-    ),
+      /(?:cutoff|截断能|能量截断|encut|plane[- ]?wave|energy\s+cut[- ]?off)[^.\n]{0,45}?(\d{2,4}(?:\.\d+)?)\s*(eV)\b/gi
+    ).concat(collectNumberMatches(text, /(\d{2,4}(?:\.\d+)?)\s*eV\s+(?:plane[- ]?wave\s+)?cut[- ]?off/gi)),
     100,
     5000
   );
@@ -347,18 +348,20 @@ export function scanCompChemPaper(rawText: string): CompChemPreScan {
     10,
     500
   );
+  const toFs = (n: number, unit: string) => unit === "ps" ? n * 1000 : n;
   const mdTimestepFsValues = uniqueNumbers(
     collectNumberMatches(
       text,
-      /(?:time\s*step|timestep|dt\s*=)[^.\n]{0,30}?(\d+(?:\.\d+)?)\s*(fs)\b/gi
-    ).concat(collectNumberMatches(text, /(\d+(?:\.\d+)?)\s*(fs)\s+(?:time\s*step|timestep)/gi)),
+      /(?:time\s*step|integration\s+step|步长|dt\s*=)[^.\n\d]{0,30}(\d+(?:\.\d+)?)\s*(fs|ps)\b/gi,
+      toFs
+    ).concat(collectNumberMatches(text, /(?<![\d.])(\d+(?:\.\d+)?)\s*(fs|ps)\s+(?:integration\s+(?:time\s*)?step|time\s*step)/gi, toFs)),
     0.05,
     50
   );
 
   const durationNsRaw = collectNumberMatches(
     text,
-    /(?:production|total|simulation|trajectory|run|length|sampled|equilibration)[^.\n]{0,45}?(\d+(?:\.\d+)?)\s*(ps|ns|µs|us)\b/gi,
+    /(?:production|total|simulation|trajectory|run|length|sampled|equilibration|生产阶段|模拟时长|轨迹长度)[^.\n]{0,45}?(\d+(?:\.\d+)?)\s*(ps|ns|µs|us)\b/gi,
     (n, u) => (u === "ps" ? n / 1000 : u === "ns" ? n : n * 1000)
   ).concat(
     collectNumberMatches(
@@ -372,9 +375,10 @@ export function scanCompChemPaper(rawText: string): CompChemPreScan {
   const pbcCutoffAngstromValues = uniqueNumbers(
     collectNumberMatches(
       text,
-      /(?:cutoff|r_?cut|cut[- ]?off\s+radius|non[- ]?bonded\s+cutoff|lj\s+cutoff)[^.\n]{0,35}?(\d+(?:\.\d+)?)\s*(?:Å|angstrom)/gi
+      /(?:cutoff|截断半径|r_?cut|cut[- ]?off\s+radius|non[- ]?bonded\s+cutoff|lj\s+cutoff)[^.\n\d]{0,35}(\d+(?:\.\d+)?)\s*(Å|angstrom|nm\b)/gi,
+      (n, u) => u === "nm" ? n * 10 : n
     ).concat(
-      collectNumberMatches(text, /(\d+(?:\.\d+)?)\s*(?:Å|angstrom)\s+cutoff/gi)
+      collectNumberMatches(text, /(?<![\d.])(\d+(?:\.\d+)?)\s*(Å|angstrom|nm)\s+cutoff/gi, (n, u) => u === "nm" ? n * 10 : n)
     ),
     3,
     40
@@ -383,7 +387,8 @@ export function scanCompChemPaper(rawText: string): CompChemPreScan {
   const boxLengthAngstromValues = uniqueNumbers(
     collectNumberMatches(
       text,
-      /(?:box\s+(?:size|length|dimension)|cubic\s+box|cell\s+length)[^.\n]{0,35}?(\d+(?:\.\d+)?)\s*(?:Å|angstrom)/gi
+      /(?:box\s+(?:size|length|dimension)|cubic\s+box|cell\s+length|盒子?边长|晶胞边长)[^.\n]{0,35}?(\d+(?:\.\d+)?)\s*(Å|angstrom|nm\b)/gi,
+      (n, u) => u === "nm" ? n * 10 : n
     ),
     5,
     500
@@ -428,7 +433,7 @@ export function scanCompChemPaper(rawText: string): CompChemPreScan {
     hasDftPlusU: /\bdft\s*\+\s*u\b|\bhubbard\s+u\b|\blda\s*\+\s*u\b|\bpbe\s*\+\s*u\b/i.test(text),
     hasBondConstraints: /\bshake\b|\blincs\b|\brattle\b|hydrogen[- ]mass\s+repartition|\bhmr\b|rigid\s+(?:bond|framework)/i.test(text),
     hasConvergenceSpec: /convergen|threshold|1[eE][-−]\d|10[-−]\d|tol(?:erance)?|scf\s+criteria|fmax/i.test(text),
-    hasErrorBars: /error\s+bar|standard\s+deviation|std\.?\s*dev|±|\+\/-|confidence\s+interval|uncertainty|bootstrap|independent\s+runs?|triplicate|replicates?/i.test(text),
+    hasErrorBars: /error\s+bar|standard\s+(?:deviation|error)|std\.?\s*dev|±|\+\/-|confidence\s+interval|uncertainty|bootstrap|independent\s+runs?|triplicate|replicates?|标准差|标准误|置信区间|独立重复/i.test(text),
     hasPmeOrEwald: /\bpme\b|\bparticle\s+mesh\s+ewald\b|\bewald\b|\bpppm\b|\bwolf\s+summation\b/i.test(text),
     hasFixedChargeWarningCandidate: hasFixedChargeFf && hasChargeTransferClaim,
     hasOpenShellHint: /\b(?:fe|co|ni|mn|cu|cr|ti|v|ru|rh|pd|pt|ir|mo|w|ce|eu|gd)\b|transition\s+metal|radical|magnetic|triplet|doublet|open[- ]shell|single[- ]atom\s+catalyst/i.test(text),
@@ -446,66 +451,59 @@ export function scanCompChemPaper(rawText: string): CompChemPreScan {
   };
 }
 
-/**
- * Verify whether numerical values extracted/reported by the LLM actually appear
- * in the paper text (handles minus sign Unicode variants `−` vs `-`, commas, spaces).
- */
+// Normalize typography, but never drop a sign, exponent or physical unit.
+function numericText(text: string): string {
+  return text.normalize("NFKC")
+    .replace(/[−–—]/g, "-")
+    .replace(/(\d),(?=\d{3}(?:\D|$))/g, "$1")
+    .replace(/(\d)\s*[×x·]\s*10\s*\^?\s*([+-]?\d+)/g, "$1e$2")
+    .replace(/\^([+-]?\d+)/g, "$1")
+    .replace(/\s+/g, " ").trim();
+}
+
+const NUMBER = /(?<![a-zA-Z0-9.+-])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?!\d|\.\d|e[+-]?\d)/gi;
+
+/** Check local, ordered numerical evidence. A match alone cannot verify the metric or conditions. */
 export function verifyNumericGrounding(
   paperText: string,
   results: QuantitativeResult[]
 ): { verifiedCount: number; totalChecked: number; items: NumericGroundingItem[] } {
-  const normalized = paperText
-    .replace(/[−–—]/g, "-")
-    .replace(/(\d),(\d{3})/g, "$1$2")
-    .replace(/\s+/g, " ");
-
+  const normalized = numericText(paperText);
+  const source = Array.from(normalized.matchAll(NUMBER));
   const items: NumericGroundingItem[] = [];
-  let verifiedCount = 0;
-
   for (const r of results) {
-    const rawVal = (r.value ?? "").replace(/[−–—]/g, "-").trim();
-    const numericTokens = rawVal.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) ?? [];
-    if (numericTokens.length === 0) continue;
-
-    // Require every primary number token (up to 2, e.g. "24 -> 33") to appear in source text
-    const tokensToCheck = numericTokens.slice(0, 2);
-    let allFound = true;
+    const unit = numericText(r.unit ?? "");
+    const suffix = unit ? new RegExp("^\\s*" + escapeRegExp(unit) + "(?![a-zA-Z0-9/])") : null;
+    const raw = numericText(r.value ?? "");
+    const values = Array.from(raw.matchAll(NUMBER), m => Number(m[0]));
     let matchedSnippet: string | undefined;
-
-    for (const tok of tokensToCheck) {
-      const escaped = escapeRegExp(tok.replace(/^-/, ""));
-      const re = new RegExp(`(?<![0-9.])${tok.startsWith("-") ? "-?" : ""}${escaped}(?![0-9])`);
-      const m = re.exec(normalized);
-      if (!m) {
-        // Allow scientific notation normalization like 1.2e-9 vs 1.2×10^-9
-        const num = Number(tok);
-        const altFound =
-          Number.isFinite(num) &&
-          Math.abs(num) > 0 &&
-          (Math.abs(num) < 1e-3 || Math.abs(num) >= 1e4) &&
-          normalized.includes(num.toExponential(1).split("e")[0]);
-        if (!altFound) {
-          allFound = false;
+    if (values.length > 0 && values.length <= 12 && values.every(Number.isFinite)) {
+      for (let i = 0; i <= source.length - values.length; i++) {
+        if (Number(source[i][0]) !== values[0]) continue;
+        const start = source[i].index!;
+        const last = source[i + values.length - 1];
+        const end = last.index! + last[0].length;
+        if (end - start > 140 || (suffix && !suffix.test(normalized.slice(end, end + unit.length + 3)))) continue;
+        const matches = values.every((value, j) => {
+          const current = source[i + j];
+          if (Number(current[0]) !== value) return false;
+          if (!j) return true;
+          const prev = source[i + j - 1];
+          const gap = normalized.slice(prev.index! + prev[0].length, current.index);
+          // Reject unrelated numbers, e.g. one in the methods and another in the results.
+          return /^(?:to|vs\.?|and|→|->|±|\+\/-|,|至|到|和)$/i.test(
+            (suffix ? gap.replace(suffix, "") : gap).trim()
+          );
+        });
+        if (matches) {
+          matchedSnippet = normalized.slice(Math.max(0, start - 38), end + unit.length + 48).trim();
           break;
         }
-      } else if (!matchedSnippet) {
-        matchedSnippet = normalized.slice(Math.max(0, m.index - 28), Math.min(normalized.length, m.index + tok.length + 36)).trim();
       }
     }
-
-    if (allFound) verifiedCount += 1;
     items.push({
-      metric: r.metric,
-      rawValue: r.value,
-      unit: r.unit,
-      verified: allFound,
-      matchedSnippet,
+      metric: r.metric, rawValue: r.value, unit: r.unit, verified: !!matchedSnippet, matchedSnippet,
     });
   }
-
-  return {
-    verifiedCount,
-    totalChecked: items.length,
-    items,
-  };
+  return { verifiedCount: items.filter(item => item.verified).length, totalChecked: items.length, items };
 }

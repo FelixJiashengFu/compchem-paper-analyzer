@@ -1,0 +1,3 @@
+[Page 2]
+A 3x3x1 Monkhorst-Pack k-point mesh was used for the slab.
+The molecular dynamics integration step was 2 fs with LINCS bond constraints. A 2 ns equilibration preceded a 10 ns production run.
