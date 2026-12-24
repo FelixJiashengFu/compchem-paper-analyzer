@@ -7,7 +7,7 @@ Offline analysis of computational chemistry methods, numerical claims and suppor
 Requires Python 3.10+ on a platform with a compatible `mini-racer` wheel. Install the distribution from a local wheel.
 
 ```bash
-python -m pip install ./compchem_paper_analyzer-2.2.0-py3-none-any.whl
+python -m pip install ./compchem_paper_analyzer-2.3.0-py3-none-any.whl
 compchem-paper skills
 compchem-paper analyze paper.pdf --si SI.docx --format md -o review.md
 compchem-paper review paper.txt --skill compchem-mlip
@@ -25,6 +25,8 @@ text = "[Page 3]\nPeriodic DFT with VASP 6.3 used a plane-wave cutoff of 520 eV.
 si = "[Page 2]\nA 3x3x1 Monkhorst-Pack k-point mesh was used."
 report = analyze_paper(text, supplement=si)
 print(report["audit"]["summary"])
+for item in report["settings"]:  # each with the sentence, page and section it came from
+    print(item["label"], item["values"], item.get("evidence"))
 print(report["reviews"][0]["checks"])
 print(find_evidence(text, "k-point", supplement=si))
 print(verify_numbers(text, [{"metric": "cutoff", "value": "520", "unit": "eV"}]))
@@ -59,6 +61,6 @@ File access via MCP is off by default. Set the server environment variable `COMP
 
 PDF 只读取可提取的文字，扫描件需先做 OCR。DOCX 读取正文和表格，TXT / Markdown 使用 UTF-8。每个文件最多 24 MiB，PDF 最多 300 页，DOCX 主 XML 最多 8 MiB。每篇正文与 SI 合计最多 300,000 个字符。中英文问题均可用，术语识别以常见英文方法名和缩写为主。
 
-规则命中仅供定位。六维分数衡量规则覆盖，不能证明论文结论正确。数值核验检查带符号的数字、指数、相邻单位与局部数字序列，不判定指标归属、统计有效性或单位等价。保留 `[Page N]` 标签可帮助追溯页码。主文和 SI 使用各自页码。网络文献导入和基于大模型的问答仍由原网页提供。
+每个识别项和审计项尽量附原句、页码与章节。仅在引言等处提到而未使用的方法带 `mentionOnly` 标记，不参与审计和比较。规则命中仅供定位。六维分数衡量规则覆盖，不能证明论文结论正确。数值核验检查带符号的数字、指数、相邻单位与局部数字序列，不判定指标归属、统计有效性或单位等价。保留 `[Page N]` 标签可帮助追溯页码。主文和 SI 使用各自页码。网络文献导入和基于大模型的问答仍由原网页提供。
 
 [Project repository](https://github.com/FelixJiashengFu/compchem-paper-analyzer) · MIT

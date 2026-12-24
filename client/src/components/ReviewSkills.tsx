@@ -3,8 +3,11 @@ import { Download, Languages, ScanSearch } from "lucide-react";
 import { reviewSkills, skillCatalog } from "@shared/reviewSkills";
 import { Button } from "@/components/ui/button";
 import { cn, downloadText } from "@/lib/utils";
+import { buildAuditMarkdown } from "@shared/buildReport";
+import type { AuditReport, CompChemPreScan } from "@shared/compchemTypes";
 
 type Reviews = ReturnType<typeof reviewSkills>;
+type Report = { audit: AuditReport; preScan: CompChemPreScan };
 const scopeNote = "匹配的原文只是线索，请核对上下文。未匹配的项目仍可能在其他章节或图表中说明。";
 
 export function SkillPicker({
@@ -56,8 +59,9 @@ function asLiteral(value: string) {
   return [fence + "text", value, fence].join("\n");
 }
 
-function exportReview(reviews: Reviews, title: string) {
+function exportReview(reviews: Reviews, title: string, report?: Report) {
   const lines = ["# CompChem · 专项审读清单", "", asLiteral(title), "", scopeNote, ""];
+  if (report) lines.push(...buildAuditMarkdown(report.audit, report.preScan));
   for (const skill of reviews) {
     lines.push("## " + skill.title + " · " + skill.titleEn, "");
     for (const c of skill.checks) {
@@ -72,7 +76,7 @@ function exportReview(reviews: Reviews, title: string) {
   downloadText(lines.join("\n"), "CompChem-专项审读.md", "text/markdown;charset=utf-8");
 }
 
-export function ReviewResults({ reviews, title }: { reviews: Reviews; title: string }) {
+export function ReviewResults({ reviews, title, report }: { reviews: Reviews; title: string; report?: Report }) {
   const [unmatchedOnly, setUnmatchedOnly] = useState(false);
   const [english, setEnglish] = useState(false);
 
@@ -101,7 +105,7 @@ export function ReviewResults({ reviews, title }: { reviews: Reviews; title: str
             variant="outline"
             size="sm"
             className="border-accent/50 text-accent hover:bg-accent/15"
-            onClick={() => exportReview(reviews, title)}
+            onClick={() => exportReview(reviews, title, report)}
           >
             <Download /> 导出完整清单 (.md)
           </Button>

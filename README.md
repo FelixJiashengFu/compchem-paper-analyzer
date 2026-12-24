@@ -1,4 +1,4 @@
-# CompChem Analyzer v2.2 · 计算化学论文深度解析工作台
+# CompChem Analyzer v2.3 · 计算化学论文深度解析工作台
 
 ## 选择入口
 
@@ -8,6 +8,29 @@
 | 已导入网页的论文 | 在论文页点「专项审读」或按 `5`。服务器只对当前用户拥有的论文返回匹配片段。 |
 | Python、命令行与 MCP | 见 [安装、工具和 Python 示例](README.pypi.md)。离线规则引擎随 wheel 分发，安装后无需 Node.js。 |
 | 便携技能 | 从 [skills](skills) 或技能 ZIP 中复制所需的整个 `compchem-*` 目录到客户端的技能目录。 |
+
+### 审计与原文出处
+
+规则引擎读取正文和 SI，列出识别到的计算设置，再按六个维度核对。网站、离线页、命令行和 MCP 用同一套规则。
+
+- **附原文出处**：识别到的设置和有原文依据的结论会给出原句、所在文档、页码和章节，例如 `Main · p. 3 · Methods`。
+- **区分“用了”和“提到”**：否定句、参考文献和仅在引言里出现的方法不算作本文设置。
+- **区分容易混淆的数值**：波函数与电荷密度截断能，平衡与生产时长，超胞与 k 点网格，实验温度与模拟温度。
+- **核对文内算术**：换算同一数值的两种单位，核对步数 × 步长与总时长，对照摘要与正文的模拟时长。
+- **输入卡标明来源**：每个数值注明取自原文还是默认值。没有可靠关键词对应的方法留作 `EDIT_FUNCTIONAL` 等占位符。
+- **不适用的维度不计分**：例如纯 DFT 论文不会因为没写控温器而扣分。
+
+### 准确率
+
+用 Europe PMC 的开放获取论文测试，由开发者按方法部分人工标注泛函、截断能、k 点、步长、温度等设置。
+
+| 测试 | 论文 | 查准率 | 查全率 |
+|---|---|---|---|
+| A 组首次运行，规则未见过这些论文 | 13 | 84.0% | 97.0% |
+| B 组首次运行，规则未见过这些论文 | 11 | 87.9% | 91.1% |
+| 当前版本，A、B 两组，**规则已据此修正** | 25 | 97.6% | 99.3% |
+
+遇到新论文，请以前两行为参考。首次运行的“多报”中有一部分事后查明是标注遗漏，表中没有回改。标注只有一人完成，没有独立复核。复跑方法见 [benchmark](benchmark/README.md)。
 
 ### 8 个方向，40 项双语核对
 
@@ -42,7 +65,7 @@ pnpm build:engine
 python -m pip install build twine pytest
 python -m build --outdir artifacts
 python -m twine check --strict artifacts/*.whl artifacts/*.tar.gz
-python -m pip install ./artifacts/compchem_paper_analyzer-2.2.0-py3-none-any.whl
+python -m pip install ./artifacts/compchem_paper_analyzer-2.3.0-py3-none-any.whl
 python -m pytest -q
 python scripts/package_mcp.py
 compchem-paper analyze examples/paper.txt --si examples/si.txt --format md
@@ -112,12 +135,16 @@ shared/
   compchemTypes.ts       前后端共享类型 + 内部保留行标记（零 MySQL 迁移兼容）
   llmPresets.ts          11 种模型服务商与上下文预算单一数据源
   compchemCalc.ts        离线计算化学换算与自检（能量 / Eyring / PBC / k 点）
+  evidence.ts            参考文献屏蔽、否定句判断、原句与页码章节定位
+  methodKeywords.ts      泛函、基组、溶剂在 VASP / QE / Gaussian / ORCA 中的关键词
+  consistency.ts         单位换算与模拟步数的文内核对
+  settings.ts            识别到的计算设置清单（界面、报告、命令行共用）
   buildReport.ts         多格式导出引擎（MD / HTML / BibTeX / CSV / LaTeX / JSON / 对比报告）
 
 server/
   llmProvider.ts         多协议 LLM 引擎（OpenAI 兼容 + 原生 Claude）+ JSON 智能降级 + 测速
   paperText.ts           文本精修（断字/连字修复）、分节、SI 合并、DOI 解析、跨语言 RAG 检索
-  compchemExtractor.ts   零成本领域预扫描器 + 数值原文核验（防幻觉）
+  compchemExtractor.ts   零成本领域预扫描器 + 数值原文核验（防幻觉），每个识别项附原句
   compchemAudit.ts       六维可复现性与科学规范确定性审计引擎
   paperAnalysis.ts       全流程编排（预扫 → 识别 → 参数+并行深挖 → 审计 → 总览 → 追问/对比）
   uploadRoute.ts         /api/llm/test /api/upload (+SI) /api/paper/:id/supplement /api/text /api/arxiv /api/doi /api/demo
@@ -128,9 +155,10 @@ client/src/
   components/LlmSettingsPanel.tsx  通用模型设置（含测试连接，首页与弹窗复用）
   components/MarkdownRenderer.tsx  GFM 表格 + 离线 KaTeX + 可勾选清单 + 代码复制
   components/CompChemLab.tsx       离线计算化学验算工具箱
+  components/AuditDashboard.tsx    六维审计、计算设置与原文出处（工作台和离线页共用）
   components/PaperQaPanel.tsx      原文溯源多轮追问面板
   pages/Home.tsx                   四入口（上传+SI / 文本 / arXiv / DOI）+ 示例体验
-  pages/AnalysisPage.tsx           v2.2 深度解析工作台（审计/参数/精读/追问/工具箱/专项审读/全篇打印）
+  pages/AnalysisPage.tsx           深度解析工作台（审计/参数/精读/追问/工具箱/专项审读/全篇打印）
   pages/HistoryPage.tsx            文献库（搜索/筛选/多选对比/行内删除确认）
   pages/ComparePage.tsx            多论文方法学对比矩阵 + AI 综述
 ```

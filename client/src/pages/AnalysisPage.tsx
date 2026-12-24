@@ -10,8 +10,6 @@ import {
   CheckCircle,
   Loader2,
   AlertCircle,
-  AlertTriangle,
-  Info,
   Download,
   Printer,
   RotateCcw,
@@ -44,24 +42,15 @@ import { buildLlmHeaders } from "@/lib/llmConfig";
 import { downloadText } from "@/lib/utils";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { LlmSettingsPanel } from "@/components/LlmSettingsPanel";
+import { AuditDashboard, GRADE_BADGE } from "@/components/AuditDashboard";
 import { CompChemLab } from "@/components/CompChemLab";
 import { PaperQaPanel } from "@/components/PaperQaPanel";
 import { PaperReviewPanel } from "@/components/PaperReviewPanel";
 import type {
-  AuditReport,
   CompChemParameterItem,
   PaperMeta,
   StructuredParams,
 } from "@shared/compchemTypes";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from "recharts";
 
 type StatusKind = "uploading" | "extracting" | "pending" | "analyzing" | "completed" | "failed";
 type ViewMode =
@@ -90,223 +79,6 @@ function StatusBadge({ status }: { status: string }) {
       <Icon className={`w-3 h-3 ${spinning ? "animate-spin" : ""}`} />
       {c.label}
     </span>
-  );
-}
-
-const GRADE_BADGE: Record<string, string> = {
-  A: "bg-green-500/15 text-green-300 border-green-500/40",
-  B: "bg-teal-500/15 text-teal-300 border-teal-500/40",
-  C: "bg-amber-500/15 text-amber-300 border-amber-500/40",
-  D: "bg-red-500/15 text-red-300 border-red-500/40",
-};
-
-function AuditDashboard({
-  audit,
-  meta,
-  onRerun,
-  rerunning,
-}: {
-  audit: AuditReport | null;
-  meta: PaperMeta | null;
-  onRerun: (withLlm: boolean) => void;
-  rerunning: boolean;
-}) {
-  if (!audit) {
-    return (
-      <div className="py-12 text-center text-sm text-muted-foreground">
-        暂无审计报告，可点击右上角「重新审计」立即运行零成本规范核查。
-      </div>
-    );
-  }
-
-  const barColor = (score: number) =>
-    score >= 85 ? "#4ade80" : score >= 70 ? "#2dd4bf" : score >= 55 ? "#fbbf24" : "#f87171";
-
-  const statusIcon = (s: string) => {
-    if (s === "pass") return <CheckCircle className="w-4 h-4 text-green-400 shrink-0 mt-0.5" />;
-    if (s === "warn") return <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />;
-    if (s === "fail") return <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />;
-    return <Info className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />;
-  };
-
-  const preScan = meta?.preScan;
-
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className={`w-16 h-16 rounded-2xl border flex flex-col items-center justify-center ${GRADE_BADGE[audit.grade]}`}>
-            <span className="text-2xl font-black leading-none">{audit.grade}</span>
-            <span className="text-[11px] font-mono mt-0.5">{audit.overallScore}/100</span>
-          </div>
-          <div>
-            <h3 className="text-base font-bold text-foreground">六维可复现性与科学规范审计</h3>
-            <p className="text-xs text-muted-foreground mt-1 max-w-xl leading-relaxed">{audit.summary}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 no-print">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={rerunning}
-            onClick={() => onRerun(false)}
-            className="border-border/50 text-xs gap-1.5 h-8"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${rerunning ? "animate-spin" : ""}`} />
-            快速重审
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={rerunning}
-            onClick={() => onRerun(true)}
-            className="border-accent/40 text-accent hover:bg-accent/10 text-xs gap-1.5 h-8"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${rerunning ? "animate-spin" : ""}`} />
-            AI 重提参数并审计
-          </Button>
-        </div>
-      </div>
-
-      {/* 6-dimension bar chart */}
-      <div className="rounded-xl border border-border/30 bg-background/30 p-4">
-        <div className="h-56 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart
-              data={audit.dimensions}
-              layout="vertical"
-              margin={{ top: 4, right: 24, left: 20, bottom: 4 }}
-            >
-              <XAxis type="number" domain={[0, 100]} tick={{ fill: "#94a3b8", fontSize: 11 }} />
-              <YAxis type="category" dataKey="dimensionCn" width={108} tick={{ fill: "#e2e8f0", fontSize: 11 }} />
-              <Tooltip
-                contentStyle={{
-                  background: "rgba(15, 13, 35, 0.94)",
-                  border: "1px solid rgba(45,212,191,0.35)",
-                  borderRadius: 10,
-                  fontSize: 12,
-                }}
-                formatter={(v: number) => [`${v} / 100`, "维度得分"]}
-              />
-              <Bar dataKey="score" radius={[0, 6, 6, 0]} barSize={18}>
-                {audit.dimensions.map((d) => (
-                  <Cell key={d.dimension} fill={barColor(d.score)} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      {/* Detected technical stack chips */}
-      {preScan && (
-        <div className="rounded-xl border border-border/30 bg-background/30 p-4 space-y-2.5">
-          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            零成本领域预扫描检出技术栈
-          </h4>
-          <div className="flex flex-wrap gap-1.5">
-            {preScan.software.map((x) => (
-              <span key={`sw-${x.name}`} className="px-2 py-0.5 rounded bg-purple-500/15 text-purple-200 border border-purple-500/30 text-[11px] font-mono">
-                {x.name} ({x.count})
-              </span>
-            ))}
-            {preScan.functionals.map((x) => (
-              <span key={`fn-${x.name}`} className="px-2 py-0.5 rounded bg-teal-500/15 text-teal-200 border border-teal-500/30 text-[11px] font-mono">
-                {x.name}
-              </span>
-            ))}
-            {preScan.dispersion.map((x) => (
-              <span key={`dp-${x.name}`} className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/30 text-[11px] font-mono">
-                {x.name}
-              </span>
-            ))}
-            {preScan.basisSets.map((x) => (
-              <span key={`bs-${x.name}`} className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-200 border border-sky-500/30 text-[11px] font-mono">
-                {x.name}
-              </span>
-            ))}
-            {preScan.forceFields.map((x) => (
-              <span key={`ff-${x.name}`} className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-200 border border-amber-500/30 text-[11px] font-mono">
-                {x.name}
-              </span>
-            ))}
-            {preScan.mlPotentials.map((x) => (
-              <span key={`ml-${x.name}`} className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 text-[11px] font-mono">
-                MLIP: {x.name}
-              </span>
-            ))}
-            {preScan.solvationModels.map((x) => (
-              <span key={`sv-${x.name}`} className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 text-[11px] font-mono">
-                {x.name}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Grounding verification summary */}
-      {audit.grounding.totalChecked > 0 && (
-        <div className="rounded-xl border border-border/30 bg-background/30 p-4 space-y-2.5">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <h4 className="text-xs font-semibold text-foreground">
-              LLM 数值原文核验（防幻觉）
-            </h4>
-            <span className="text-xs font-mono text-accent">
-              {audit.grounding.verifiedCount} / {audit.grounding.totalChecked} 已在原文直接匹配
-            </span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {audit.grounding.items.map((g, i) => (
-              <div
-                key={i}
-                className={`rounded-lg p-2.5 border text-xs ${
-                  g.verified
-                    ? "border-green-500/25 bg-green-500/5"
-                    : "border-amber-500/30 bg-amber-500/10"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-foreground truncate">{g.metric}</span>
-                  <span className={`text-[10px] font-mono shrink-0 ${g.verified ? "text-green-300" : "text-amber-300"}`}>
-                    {g.verified ? "✓ 已匹配" : "? 待核查"}
-                  </span>
-                </div>
-                <div className="text-[11px] font-mono text-muted-foreground mt-0.5">
-                  {g.rawValue} {g.unit ?? ""}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Check list */}
-      <div className="space-y-2.5">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          审计规则明细（{audit.checks.length} 项）
-        </h4>
-        {audit.checks.map((c) => (
-          <div
-            key={c.id}
-            className="rounded-xl border border-border/30 bg-background/30 p-3.5 flex items-start gap-3"
-          >
-            {statusIcon(c.status)}
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-foreground">{c.title}</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted/50 text-muted-foreground">
-                  {c.category}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{c.detail}</p>
-              {c.recommendation && (
-                <p className="text-[11px] text-accent mt-1">建议：{c.recommendation}</p>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -1158,12 +930,44 @@ export default function AnalysisPage() {
           <main className="flex-1 min-w-0">
             <div className="glass-card rounded-2xl p-6 md:p-8">
               {view.kind === "audit" && (
-                <AuditDashboard
-                  audit={audit}
-                  meta={meta}
-                  rerunning={auditMutation.isPending}
-                  onRerun={(withLlm) => auditMutation.mutate({ paperId, withLlm })}
-                />
+                audit ? (
+                  <AuditDashboard
+                    audit={audit}
+                    preScan={meta?.preScan}
+                    actions={
+                      <div className="flex items-center gap-2 no-print">
+                        {[
+                          { label: "快速重审", withLlm: false },
+                          { label: "AI 重提参数并审计", withLlm: true },
+                        ].map(({ label, withLlm }) => (
+                          <Button
+                            key={label}
+                            variant="outline"
+                            size="sm"
+                            disabled={auditMutation.isPending}
+                            onClick={() => auditMutation.mutate({ paperId, withLlm })}
+                            className={`h-8 gap-1.5 text-xs ${withLlm ? "border-accent/40 text-accent hover:bg-accent/10" : "border-border/50"}`}
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${auditMutation.isPending ? "animate-spin" : ""}`} />
+                            {label}
+                          </Button>
+                        ))}
+                      </div>
+                    }
+                  />
+                ) : (
+                  <div className="space-y-4 py-12 text-center text-sm text-muted-foreground">
+                    <p>暂无审计报告。</p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={auditMutation.isPending}
+                      onClick={() => auditMutation.mutate({ paperId, withLlm: false })}
+                    >
+                      运行规则审计
+                    </Button>
+                  </div>
+                )
               )}
 
               {view.kind === "params" && (

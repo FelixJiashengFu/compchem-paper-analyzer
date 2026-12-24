@@ -6,6 +6,7 @@ import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { LlmSettingsPanel } from "@/components/LlmSettingsPanel";
 import { buildComparisonMarkdown } from "@shared/buildReport";
 import type { ComparePaperProfile } from "@shared/compchemTypes";
+import { describeSettings } from "@shared/settings";
 import {
   ArrowLeft,
   Download,
@@ -63,7 +64,8 @@ export default function ComparePage() {
       const row: Record<string, string | number> = { dimension: name };
       profiles.forEach((p, idx) => {
         const d = p.audit?.dimensions.find((x) => x.dimensionCn === name);
-        row[`p${idx}`] = d?.score ?? 0;
+        // No bar for a dimension that does not apply: zero would read as a failure.
+        if (d && d.applicable !== false) row[`p${idx}`] = d.score;
       });
       return row;
     });
@@ -81,6 +83,13 @@ export default function ComparePage() {
     URL.revokeObjectURL(url);
   };
 
+  /** Values the scanner found, for fields that the model left empty. */
+  const scanned = (p: ComparePaperProfile, ...keys: string[]) => {
+    const scan = p.meta?.preScan;
+    return scan
+      ? describeSettings(scan).filter((s) => keys.includes(s.key)).flatMap((s) => s.values).join("、")
+      : "";
+  };
   const rows: Array<{ label: string; get: (p: ComparePaperProfile) => string }> = [
     {
       label: "可复现性评分",
@@ -92,41 +101,41 @@ export default function ComparePage() {
       label: "计算软件",
       get: (p) =>
         p.params?.software.join("、") ||
-        p.meta?.preScan?.software.map((x) => x.name).join("、") ||
+        scanned(p, "software") ||
         "—",
     },
     {
       label: "泛函 / 理论层级",
       get: (p) =>
         p.params?.functionals.join("、") ||
-        p.meta?.preScan?.functionals.map((x) => x.name).join("、") ||
+        scanned(p, "functionals") ||
         "—",
     },
     {
       label: "色散修正",
       get: (p) =>
         p.params?.dispersion.join("、") ||
-        p.meta?.preScan?.dispersion.map((x) => x.name).join("、") ||
+        scanned(p, "dispersion") ||
         "—",
     },
     {
       label: "基组 / 截断能",
       get: (p) =>
         p.params?.basisOrCutoff.join("、") ||
-        p.meta?.preScan?.basisSets.map((x) => x.name).join("、") ||
+        scanned(p, "basisSets", "cutoffEvValues", "cutoffRyValues") ||
         "—",
     },
     {
       label: "k 点网格",
       get: (p) =>
-        p.params?.kPoints.join("、") || p.meta?.preScan?.kPointMeshes.join("、") || "—",
+        p.params?.kPoints.join("、") || scanned(p, "kPointMeshes", "kPointSpacings") || "—",
     },
     {
       label: "力场 / ML 势",
-      get: (p) => p.params?.forceFieldsOrPotentials.join("、") || "—",
+      get: (p) => p.params?.forceFieldsOrPotentials.join("、") || scanned(p, "forceFields", "mlPotentials") || "—",
     },
-    { label: "溶剂模型", get: (p) => p.params?.solvation.join("、") || "—" },
-    { label: "系综与条件", get: (p) => p.params?.ensemblesAndConditions.join("；") || "—" },
+    { label: "溶剂模型", get: (p) => p.params?.solvation.join("、") || scanned(p, "solvationModels", "solvents") || "—" },
+    { label: "系综与条件", get: (p) => p.params?.ensemblesAndConditions.join("；") || scanned(p, "ensembles", "mdTemperatureKValues", "mdTimestepFsValues", "mdDurationNsValues") || "—" },
     { label: "收敛标准", get: (p) => p.params?.convergenceCriteria.join("；") || "—" },
     {
       label: "数值核验率",

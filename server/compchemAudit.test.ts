@@ -15,7 +15,7 @@ describe("runCompChemAudit", () => {
   });
   it("检测缺失色散修正、低截断能、纯 GGA 带隙预警与 PBC 违反最小镜像", () => {
     const badText = `
-      Periodic DFT calculations in VASP with PBE functional, cutoff 260 eV, to study the band gap and charge transfer of Fe oxide.
+      Periodic DFT calculations in VASP with PBE functional, cutoff 260 eV, to study CO adsorption, the band gap and charge transfer of Fe oxide.
       MD simulations with UFF force field, timestep 2.5 fs, total 0.2 ns, cutoff 18 Å, cubic box length 30 Å.
       Charge transfer of 0.12 e was observed.
     `;
@@ -24,6 +24,9 @@ describe("runCompChemAudit", () => {
     const byId = Object.fromEntries(audit.checks.map((c) => [c.id, c]));
 
     expect(byId["dft-dispersion"]?.status).toBe("warn");
+    // A dense oxide without adsorbates: worth a note, not a warning.
+    const bulk = badText.replace("CO adsorption, ", "");
+    expect(runCompChemAudit({ paperText: bulk, preScan: scanCompChemPaper(bulk) }).checks.find(c => c.id === "dft-dispersion")?.status).toBe("info");
     expect(byId["dft-cutoff"]?.status).toBe("warn");
     expect(byId["dft-gga-gap"]?.status).toBe("warn");
     expect(byId["dft-spin"]?.status).toBe("warn");

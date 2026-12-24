@@ -127,3 +127,6 @@ __pycache__/
 python/compchem_paper_analyzer/engine.js
 python/compchem_paper_analyzer/skills/
 artifacts/
+
+# Article text downloaded by benchmark/run.py
+benchmark/.cache/

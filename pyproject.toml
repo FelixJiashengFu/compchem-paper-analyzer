@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "compchem-paper-analyzer"
-version = "2.2.0"
+version = "2.3.0"
 description = "Offline computational chemistry paper review, numerical evidence checks, input templates and MCP tools"
 readme = "README.pypi.md"
 requires-python = ">=3.10"

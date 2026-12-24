@@ -41,6 +41,16 @@ def test_shared_engine_and_skill_files():
     assert not any(c["evidence"] for c in result["reviews"][0]["checks"])
 
 
+def test_settings_name_their_source():
+    settings = {s["key"]: s for s in cc.analyze_paper(TEXT, SI)["settings"]}
+    assert settings["cutoffEvValues"]["values"] == ["520 eV"]
+    assert settings["cutoffEvValues"]["evidence"] == {
+        "quote": "A plane-wave cutoff of 520 eV was used.",
+        "source": "Main · p. 2 · Methods",
+    }
+    assert settings["kPointMeshes"]["evidence"]["source"] == "SI · p. 7"
+
+
 def test_evidence_and_grounding():
     assert cc.find_evidence("   PBE", "pbe")["matches"][0]["start"] == 3
     result = cc.find_evidence(TEXT, "4x4x1", SI)

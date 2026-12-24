@@ -50,7 +50,7 @@ function Watermark() {
           Computational Chemistry
         </p>
         <p className="text-[10px] md:text-xs font-light tracking-[0.3em] uppercase text-white/30 mt-0.5">
-          Deep Analysis Platform v2.2
+          Deep Analysis Platform v2.3
         </p>
       </div>
     </>
@@ -271,7 +271,7 @@ function MainDashboard({ onReconfigure }: { onReconfigure: () => void }) {
           <div>
             <span className="text-sm font-medium text-foreground/90">CompChem Analyzer</span>
             <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono">
-              v2.2
+              v2.3
             </span>
           </div>
         </div>

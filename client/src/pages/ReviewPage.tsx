@@ -1,8 +1,11 @@
 import { useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, Beaker, FileText, ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AuditDashboard } from "@/components/AuditDashboard";
 import { ReviewResults, SkillPicker } from "@/components/ReviewSkills";
 import { reviewSkills, SUPPLEMENT_MARKER } from "@shared/reviewSkills";
+import { runCompChemAudit } from "../../../server/compchemAudit";
+import { scanCompChemPaper } from "../../../server/compchemExtractor";
 
 const exampleText = [
   "[Page 3]",
@@ -27,11 +30,16 @@ export default function ReviewPage({ portable = false }: { portable?: boolean })
   const [submitted, setSubmitted] = useState(false);
   const length = text.length + si.length;
   const tooLong = length > MAX_CHARS;
-  const reviews = useMemo(() => {
+  const paperText = useMemo(() => {
     if (!submitted) return null;
-    const combined = si.trim() ? [text, SUPPLEMENT_MARKER, si].join("\n\n") : text;
-    return reviewSkills(combined, selected);
-  }, [submitted, text, si, selected]);
+    return si.trim() ? [text, SUPPLEMENT_MARKER, si].join("\n\n") : text;
+  }, [submitted, text, si]);
+  const reviews = useMemo(() => paperText && reviewSkills(paperText, selected), [paperText, selected]);
+  const report = useMemo(() => {
+    if (!paperText) return null;
+    const preScan = scanCompChemPaper(paperText);
+    return { preScan, audit: runCompChemAudit({ paperText, preScan }) };
+  }, [paperText]);
 
   function loadExample() {
     setText(exampleText);
@@ -60,7 +68,7 @@ export default function ReviewPage({ portable = false }: { portable?: boolean })
             <ListChecks className="size-6 text-accent" /> 离线专项审读
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            粘贴方法段和补充材料，定位原文并生成双语审稿清单。仅在本页处理，无需密钥，不存入文献库。
+            粘贴方法段和补充材料，识别计算设置、核对前后数值，并生成双语审稿清单。每条结论附原文出处。仅在本页处理，无需密钥，不存入文献库。
           </p>
         </div>
         <div className="space-y-2">
@@ -130,10 +138,14 @@ export default function ReviewPage({ portable = false }: { portable?: boolean })
             {submitted ? "查看结果" : "开始审读"} <ArrowRight className="size-4" />
           </Button>
         </div>
-        {reviews && (
-          <div id="review-results">
+        {reviews && report && (
+          <div id="review-results" className="space-y-6">
+            <div className="border-t border-border pt-5">
+              <AuditDashboard audit={report.audit} preScan={report.preScan} />
+            </div>
             <ReviewResults
               reviews={reviews}
+              report={report}
               title={text === exampleText && si === exampleSI ? "DFT + MD 教学示例" : "粘贴文本"}
             />
           </div>

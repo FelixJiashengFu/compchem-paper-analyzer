@@ -11,11 +11,13 @@
 import type {
   AuditReport,
   CompChemParameterItem,
+  CompChemPreScan,
   ComparePaperProfile,
   PaperMeta,
   QaMessage,
   StructuredParams,
 } from "./compchemTypes";
+import { describeSettings } from "./settings";
 
 export interface ReportPaper {
   title?: string | null;
@@ -115,6 +117,49 @@ export function buildParametersLatex(items: CompChemParameterItem[]): string {
   ].join("\n");
 }
 
+/** The audit with reported settings and quotations. Also used by the offline page. */
+export function buildAuditMarkdown(audit: AuditReport, preScan?: CompChemPreScan): string[] {
+  const lines: string[] = [];
+  lines.push("## 可复现性与科学规范审计");
+  lines.push("");
+  lines.push(
+    `**综合评分：${audit.overallScore} / 100（等级 ${audit.grade}）** · 数值原文核验：${audit.grounding.verifiedCount}/${audit.grounding.totalChecked}`
+  );
+  lines.push("");
+  lines.push(audit.summary);
+  lines.push("");
+  lines.push("| 维度 | 得分 | 通过/总项 |");
+  lines.push("|---|---|---|");
+  for (const d of audit.dimensions) {
+    lines.push(
+      d.applicable === false
+        ? `| ${d.dimensionCn} | 不适用 | - |`
+        : `| ${d.dimensionCn} | ${d.score} | ${d.passed}/${d.total} |`
+    );
+  }
+  lines.push("");
+  if (preScan) {
+    const settings = describeSettings(preScan);
+    if (settings.length) {
+      lines.push("### 识别到的计算设置", "", "| 设置 | 数值 | 出处 |", "|---|---|---|");
+      for (const { label, values, evidence } of settings) {
+        lines.push(`| ${label} | ${escapeCell(values.join("、"))} | ${escapeCell(evidence?.source)} |`);
+      }
+      lines.push("");
+    }
+  }
+  lines.push("### 核查明细");
+  lines.push("");
+  for (const c of audit.checks) {
+    const icon = c.status === "pass" ? "✅" : c.status === "warn" ? "⚠️" : c.status === "fail" ? "❌" : "ℹ️";
+    lines.push(`- ${icon} **[${c.category}] ${c.title}**：${c.detail}`);
+    if (c.recommendation) lines.push(`  - 建议：${c.recommendation}`);
+    if (c.evidence) lines.push(`  - 原文（${c.evidenceSource ?? "正文"}）：“${escapeCell(c.evidence)}”`);
+  }
+  lines.push("");
+  return lines;
+}
+
 export function buildMarkdownReport(
   paper: ReportPaper,
   analyses: ReportAnalysis[],
@@ -124,7 +169,7 @@ export function buildMarkdownReport(
   const lines: string[] = [];
   lines.push(`# ${title}`);
   lines.push("");
-  lines.push("> CompChem Analyzer v2.0 · 计算化学论文深度解析报告");
+  lines.push("> CompChem Analyzer · 计算化学论文深度解析报告");
   const date = fmtDate(paper.createdAt);
   if (date) lines.push(`> 生成日期：${date}`);
   if (paper.fileName) lines.push(`> 来源文件：${paper.fileName}`);
@@ -188,30 +233,7 @@ export function buildMarkdownReport(
 
   if (overview) section(overview);
 
-  if (extras.audit) {
-    lines.push("## 可复现性与科学规范审计");
-    lines.push("");
-    lines.push(
-      `**综合评分：${extras.audit.overallScore} / 100（等级 ${extras.audit.grade}）** · 数值原文核验：${extras.audit.grounding.verifiedCount}/${extras.audit.grounding.totalChecked}`
-    );
-    lines.push("");
-    lines.push(extras.audit.summary);
-    lines.push("");
-    lines.push("| 维度 | 得分 | 通过/总项 |");
-    lines.push("|---|---|---|");
-    for (const d of extras.audit.dimensions) {
-      lines.push(`| ${d.dimensionCn} | ${d.score} | ${d.passed}/${d.total} |`);
-    }
-    lines.push("");
-    lines.push("### 核查明细");
-    lines.push("");
-    for (const c of extras.audit.checks) {
-      const icon = c.status === "pass" ? "✅" : c.status === "warn" ? "⚠️" : c.status === "fail" ? "❌" : "ℹ️";
-      lines.push(`- ${icon} **[${c.category}] ${c.title}**：${c.detail}`);
-      if (c.recommendation) lines.push(`  - 建议：${c.recommendation}`);
-    }
-    lines.push("");
-  }
+  if (extras.audit) lines.push(...buildAuditMarkdown(extras.audit, extras.meta?.preScan));
 
   if (extras.params) {
     if (extras.params.parameters.length > 0 || extras.params.quantitativeResults.length > 0) {
@@ -271,7 +293,7 @@ export function buildMarkdownReport(
   }
 
   lines.push("---");
-  lines.push("*本报告由 CompChem Analyzer v2.0 自动生成，请结合原文核查关键数值与结论。*");
+  lines.push("*本报告由 CompChem Analyzer 自动生成，请结合原文核查关键数值与结论。*");
   return lines.join("\n");
 }
 
@@ -487,7 +509,7 @@ export function buildComparisonMarkdown(
   const lines: string[] = [];
   lines.push("# 多论文计算化学方法对比报告");
   lines.push("");
-  lines.push(`> CompChem Analyzer v2.0 · 对比篇数：${profiles.length} · 导出日期：${new Date().toISOString().slice(0, 10)}`);
+  lines.push(`> CompChem Analyzer · 对比篇数：${profiles.length} · 导出日期：${new Date().toISOString().slice(0, 10)}`);
   lines.push("");
   lines.push("## 概览对比矩阵");
   lines.push("");
@@ -499,16 +521,20 @@ export function buildComparisonMarkdown(
     lines.push(`| **${label}** | ${profiles.map((p) => escapeCell(fn(p) || "—")).join(" | ")} |`);
   };
 
+  const scanned = (p: ComparePaperProfile, ...keys: string[]) =>
+    p.meta?.preScan
+      ? describeSettings(p.meta.preScan).filter((s) => keys.includes(s.key)).flatMap((s) => s.values).join("、")
+      : "";
   row("可复现性评分", (p) => (p.audit ? `${p.audit.overallScore}/100 (${p.audit.grade})` : "未生成"));
   row("研究体系", (p) => p.params?.systemStudied || "—");
   row("研究方向", (p) => p.directions.join("、"));
-  row("计算软件", (p) => p.params?.software?.join("、") || p.meta?.preScan?.software.map((x) => x.name).join("、") || "—");
-  row("泛函 / 理论层级", (p) => p.params?.functionals?.join("、") || p.meta?.preScan?.functionals.map((x) => x.name).join("、") || "—");
-  row("色散修正", (p) => p.params?.dispersion?.join("、") || p.meta?.preScan?.dispersion.map((x) => x.name).join("、") || "—");
-  row("基组 / 截断能", (p) => p.params?.basisOrCutoff?.join("、") || p.meta?.preScan?.basisSets.map((x) => x.name).join("、") || "—");
-  row("k 点网格", (p) => p.params?.kPoints?.join("、") || p.meta?.preScan?.kPointMeshes.join("、") || "—");
-  row("力场 / 机器学习势", (p) => p.params?.forceFieldsOrPotentials?.join("、") || "—");
-  row("溶剂模型", (p) => p.params?.solvation?.join("、") || "—");
+  row("计算软件", (p) => p.params?.software?.join("、") || scanned(p, "software") || "—");
+  row("泛函 / 理论层级", (p) => p.params?.functionals?.join("、") || scanned(p, "functionals") || "—");
+  row("色散修正", (p) => p.params?.dispersion?.join("、") || scanned(p, "dispersion") || "—");
+  row("基组 / 截断能", (p) => p.params?.basisOrCutoff?.join("、") || scanned(p, "basisSets", "cutoffEvValues", "cutoffRyValues") || "—");
+  row("k 点网格", (p) => p.params?.kPoints?.join("、") || scanned(p, "kPointMeshes", "kPointSpacings") || "—");
+  row("力场 / 机器学习势", (p) => p.params?.forceFieldsOrPotentials?.join("、") || scanned(p, "forceFields", "mlPotentials") || "—");
+  row("溶剂模型", (p) => p.params?.solvation?.join("、") || scanned(p, "solvationModels", "solvents") || "—");
   row("系综 / 条件", (p) => p.params?.ensemblesAndConditions?.join("、") || "—");
   row("收敛标准", (p) => p.params?.convergenceCriteria?.join("、") || "—");
   row("数值核验", (p) => (p.audit ? `${p.audit.grounding.verifiedCount}/${p.audit.grounding.totalChecked}` : "—"));
@@ -523,7 +549,7 @@ export function buildComparisonMarkdown(
   }
 
   lines.push("---");
-  lines.push("*本对比报告由 CompChem Analyzer v2.0 生成。*");
+  lines.push("*本对比报告由 CompChem Analyzer 生成。*");
   return lines.join("\n");
 }
 

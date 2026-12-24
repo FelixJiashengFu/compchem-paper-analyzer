@@ -193,6 +193,12 @@ def compare_papers(
         "mdTimestepFsValues",
         "mdDurationNsValues",
         "temperatureKValues",
+        "softwareVersions",
+        "solvents",
+        "densityCutoffRyValues",
+        "hubbardUValues",
+        "vacuumAngstromValues",
+        "mdTemperatureKValues",
     )
     rows = []
     for paper in papers:
@@ -203,7 +209,11 @@ def compare_papers(
                 "title": paper.title,
                 "auditScore": audit["overallScore"],
                 "flags": [c["id"] for c in audit["checks"] if c["status"] in ("warn", "fail")],
-                **{k: sorted(t["name"] for t in scan[k]) for k in fields},
+                # Leave out methods that a paper only names in passing.
+                **{
+                    k: sorted(t["name"] for t in scan[k] if not t.get("mentionOnly"))
+                    for k in fields
+                },
                 **{k: scan[k] for k in values},
             }
         )

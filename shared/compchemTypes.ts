@@ -45,9 +45,18 @@ export interface TokenUsageSummary {
   calls: number;
 }
 
+/** A literal quotation and where it stands, e.g. "Main · p. 3 · Methods". */
+export interface EvidenceRef {
+  quote: string;
+  source: string;
+}
+
 export interface DetectedTerm {
   name: string;
   count: number;
+  evidence?: EvidenceRef;
+  /** Named outside the methods only, while the methods name an alternative. */
+  mentionOnly?: boolean;
 }
 
 export interface ExtractedNumericHint {
@@ -93,6 +102,25 @@ export interface CompChemPreScan {
   kPointMeshes: string[];
   temperatureKValues: number[];
   numericHints: ExtractedNumericHint[];
+  // Added in the evidence release. Optional: stored analyses may predate them.
+  /** Charge-density or multigrid cutoffs. Never a plane-wave ENCUT/ecutwfc. */
+  densityCutoffRyValues?: number[];
+  softwareVersions?: string[];
+  /** Spacing between k-points in 1/Å, as an alternative to a mesh. */
+  kPointSpacings?: number[];
+  levelsOfTheory?: Array<{ method: string; basis: string }>;
+  solvents?: string[];
+  hubbardUValues?: number[];
+  vacuumAngstromValues?: number[];
+  mdEquilibrationNsValues?: number[];
+  /** Temperatures stated together with a simulation, in order of appearance. */
+  mdTemperatureKValues?: number[];
+  hasAimd?: boolean;
+  hasSpinUnpolarizedStatement?: boolean;
+  hasConvergenceMention?: boolean;
+  usesPlaneWaves?: boolean;
+  /** Quotations for the numeric fields and flags above, by field name. */
+  evidence?: Record<string, EvidenceRef>;
 }
 
 export interface PaperSection {
@@ -207,7 +235,9 @@ export interface AuditCheck {
   status: AuditStatus;
   detail: string;
   recommendation?: string;
+  /** Literal quotation behind the finding, if it rests on one. */
   evidence?: string;
+  evidenceSource?: string;
 }
 
 export interface AuditDimensionScore {
@@ -217,6 +247,8 @@ export interface AuditDimensionScore {
   maxWeight: number;
   passed: number;
   total: number;
+  /** False when no rule applies to this paper. Such dimensions carry no weight. */
+  applicable?: boolean;
 }
 
 export interface NumericGroundingItem {

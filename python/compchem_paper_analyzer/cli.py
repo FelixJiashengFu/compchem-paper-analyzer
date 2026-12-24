@@ -22,7 +22,6 @@ def _quote(text: str) -> str:
 
 def markdown(report: dict) -> str:
     audit = report["audit"]
-    scan = report["preScan"]
     lines = [
         "# 计算化学论文审读",
         "",
@@ -33,34 +32,19 @@ def markdown(report: dict) -> str:
         "## 识别到的方法与设置",
         "",
     ]
-    for key, label in [
-        ("software", "软件"),
-        ("functionals", "泛函"),
-        ("dispersion", "色散"),
-        ("basisSets", "基组与赝势"),
-        ("postHfMethods", "电子结构方法"),
-        ("forceFields", "力场"),
-        ("mlPotentials", "机器学习势"),
-        ("ensembles", "系综"),
-    ]:
-        if scan[key]:
-            lines.append(f"- **{label}**  " + "、".join(item["name"] for item in scan[key]))
-    for key, label in [
-        ("cutoffEvValues", "截断能 (eV)"),
-        ("cutoffRyValues", "截断能 (Ry)"),
-        ("kPointMeshes", "k 点网格"),
-        ("mdTimestepFsValues", "步长 (fs)"),
-        ("mdDurationNsValues", "时长 (ns)"),
-        ("temperatureKValues", "温度 (K)"),
-    ]:
-        if scan[key]:
-            lines.append(f"- **{label}**  " + "、".join(map(str, scan[key])))
+    for item in report["settings"]:
+        lines.append(f"- **{item['label']}**  " + "、".join(item["values"]))
+        if item.get("evidence"):
+            lines.append(f"  > {item['evidence']['source']} — {_quote(item['evidence']['quote'])}")
     lines.extend(["", "## 需要复核的审计项", ""])
     for item in audit["checks"]:
         if item["status"] in {"warn", "fail"}:
             lines.append(f"- **{item['title']}**  {_quote(item['detail'])}")
             if item.get("recommendation"):
                 lines.append("  " + _quote(item["recommendation"]))
+            if item.get("evidence"):
+                source = item.get("evidenceSource", "Main")
+                lines.append(f"  > {source} — {_quote(item['evidence'])}")
     if not report["reviews"]:
         lines.extend(["", "未自动识别专项。可通过 --skill 指定审读方向。"])
     for review in report["reviews"]:
