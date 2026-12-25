@@ -12,10 +12,27 @@ import zipfile
 from pathlib import Path, PureWindowsPath
 
 MAX_CHARS = 300_000
+MAX_ARTIFACT_CHARS = 4_000_000
 MAX_BYTES = 24 * 1024 * 1024
 MAX_PAGES = 300
 MAX_XML_BYTES = 8 * 1024 * 1024
 _EXTENSIONS = {".txt", ".md", ".pdf", ".docx"}
+_ARTIFACT_EXTENSIONS = {
+    ".txt",
+    ".md",
+    ".cif",
+    ".xyz",
+    ".inp",
+    ".gjf",
+    ".com",
+    ".mdp",
+    ".out",
+    ".log",
+    ".in",
+    ".lmp",
+    ".vasp",
+}
+_ARTIFACT_BASENAMES = {"incar", "poscar", "contcar", "kpoints", "outcar"}
 _DEVICE = re.compile(
     r"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)", re.IGNORECASE
 )
@@ -191,6 +208,43 @@ def read_document(path: str | Path, *, root: Path | None = None) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         raise DocumentError("Document contains no extractable text.")
+    return text
+
+
+def _is_supported_artifact(file: Path) -> bool:
+    name = file.name.lower()
+    suffix = file.suffix.lower()
+    return (
+        suffix in _ARTIFACT_EXTENSIONS
+        or name in _ARTIFACT_BASENAMES
+        or name.startswith(("in.", "incar", "poscar", "contcar", "kpoints", "outcar"))
+    )
+
+
+def read_artifact_document(path: str | Path, *, root: Path | None = None) -> str:
+    """Read a computational input, output log or crystal structure safely."""
+    file = _local_path(path)
+    if not _is_supported_artifact(file):
+        raise DocumentError(
+            "Unsupported computational file format. Expected POSCAR/INCAR/KPOINTS/OUTCAR, CIF, XYZ, pw.in, LAMMPS, MDP, CP2K, Gaussian or ORCA files."
+        )
+    try:
+        data = _read_bytes(file, root)
+    except (OSError, RuntimeError):
+        raise DocumentError("Cannot open the computational file. Check its path and permissions.") from None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("latin-1")
+    if "\x00" in text:
+        raise DocumentError("Computational file contains binary NUL bytes.")
+    if len(text) > MAX_ARTIFACT_CHARS:
+        raise DocumentError(
+            f"Computational file exceeds {MAX_ARTIFACT_CHARS} characters. Supply a trimmed excerpt."
+        )
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        raise DocumentError("Computational file is empty.")
     return text
 
 

@@ -21,6 +21,7 @@ async def exercise(tmp_path: Path):
     folder.mkdir()
     (folder / "main.txt").write_text(main, encoding="utf-8")
     (folder / "si.md").write_text(si, encoding="utf-8")
+    (folder / "INCAR").write_text("ENCUT = 400\nGGA = PE\n", encoding="utf-8")
     (tmp_path / "outside.txt").write_text("private", encoding="utf-8")
     calls = {
         "list_skills": {},
@@ -29,6 +30,12 @@ async def exercise(tmp_path: Path):
         "find_evidence": {"text": main, "query": "VASP"},
         "compare_papers": {"papers": [{"title": "A", "text": main}, {"title": "B", "text": si}]},
         "generate_input": {"text": main, "target": "vasp"},
+        "parse_artifact": {"content": "ENCUT = 500\n", "filename": "INCAR"},
+        "verify_artifacts": {
+            "text": main,
+            "artifacts": [{"filename": "INCAR", "content": "ENCUT = 400\n"}],
+        },
+        "draft_peer_review": {"text": main, "supplement": si, "venue": "nature"},
         "verify_numbers": {
             "text": main,
             "claims": [{"metric": "cutoff", "value": "500", "unit": "eV"}],
@@ -39,6 +46,11 @@ async def exercise(tmp_path: Path):
         "md_sanity": {"box_length_a": 20, "cutoff_a": 12, "timestep_fs": 2, "steps": 50},
         "suggest_kpoints": {"a": 10, "b": 10, "c": 20},
         "analyze_file": {"path": "main.txt", "supplement_path": "si.md"},
+        "verify_artifact_files": {
+            "paper_path": "main.txt",
+            "artifact_paths": ["INCAR"],
+            "supplement_path": "si.md",
+        },
     }
     entry = os.getenv("COMPCHEM_TEST_ENTRY")
     server = StdioServerParameters(
@@ -72,13 +84,15 @@ async def exercise(tmp_path: Path):
             assert not response.isError, (name, response.content)
             data[name] = response.structuredContent
             assert data[name]
-        assert len(data["list_skills"]["skills"]) == 8
+        assert len(data["list_skills"]["skills"]) == 10
         assert data["verify_numbers"]["verifiedCount"] == 1
         assert data["analyze_file"]["preScan"]["kPointMeshes"] == ["3×3×1"]
+        assert data["verify_artifact_files"]["summary"]["mismatched"] == 1
         assert data["md_sanity"]["minimumImageOk"] is False
         assert (await session.call_tool("analyze_file", {"path": "../outside.txt"})).isError
+        assert (await session.call_tool("verify_artifact_files", {"paper_path": "main.txt", "artifact_paths": ["../outside.txt"]})).isError
         assert (await session.call_tool("convert_energy", {"value": 0, "unit": "nm"})).isError
-        assert len((await session.list_prompts()).prompts) == 2
+        assert len((await session.list_prompts()).prompts) == 3
         assert (
             "trajectory"
             in (await session.get_prompt("peer_review", {"skill_id": "compchem-md"}))

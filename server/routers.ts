@@ -13,8 +13,10 @@ import {
 } from "./db";
 import {
   answerPaperQuestion,
+  draftPeerReviewForPaper,
   rerunParamsAndAudit,
   retryOneAnalysis,
+  runArtifactVerificationForPaper,
   synthesizePaperComparison,
 } from "./paperAnalysis";
 import { parseLlmConfigFromHeaders } from "./llmProvider";
@@ -22,12 +24,14 @@ import { ENV } from "./_core/env";
 import { isLocalPersistenceEnabled } from "./localStore";
 import { reviewSkills, skillCatalog } from "../shared/reviewSkills";
 import {
+  ARTIFACTS_DIRECTION,
   AUDIT_DIRECTION,
   META_DIRECTION,
   PARAMS_DIRECTION,
   QA_DIRECTION,
   isInternalArtifactDirection,
   safeJsonParse,
+  type ArtifactDiffReport,
   type AuditReport,
   type ComparePaperProfile,
   type PaperMeta,
@@ -150,6 +154,10 @@ export const appRouter = router({
         const params = safeJsonParse<StructuredParams | null>(all.find((a) => a.direction === PARAMS_DIRECTION)?.content, null);
         const audit = safeJsonParse<AuditReport | null>(all.find((a) => a.direction === AUDIT_DIRECTION)?.content, null);
         const qa = safeJsonParse<QaMessage[]>(all.find((a) => a.direction === QA_DIRECTION)?.content, []);
+        const artifactDiff = safeJsonParse<ArtifactDiffReport | null>(
+          all.find((a) => a.direction === ARTIFACTS_DIRECTION)?.content,
+          null
+        );
 
         return {
           paper: {
@@ -163,6 +171,7 @@ export const appRouter = router({
           params,
           audit,
           qa,
+          artifactDiff,
         };
       }),
 
@@ -270,6 +279,62 @@ export const appRouter = router({
           orderIndex: -97,
         });
         return { success: true as const };
+      }),
+
+    // Parse uploaded computational files and cross-check against paper claims
+    verifyArtifacts: protectedProcedure
+      .input(
+        z.object({
+          paperId: z.number().int().positive(),
+          artifacts: z
+            .array(
+              z.object({
+                filename: z.string().min(1).max(180),
+                content: z.string().min(1).max(4_000_000),
+              })
+            )
+            .min(1)
+            .max(20),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        const paper = await getPaperById(input.paperId);
+        if (!paper || paper.userId !== ctx.user.id) throw new Error("论文不存在或无权操作");
+        return await runArtifactVerificationForPaper(input.paperId, input.artifacts);
+      }),
+
+    clearArtifacts: protectedProcedure
+      .input(z.object({ paperId: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        const paper = await getPaperById(input.paperId);
+        if (!paper || paper.userId !== ctx.user.id) throw new Error("论文不存在或无权操作");
+        await upsertAnalysisByDirection(input.paperId, ARTIFACTS_DIRECTION, {
+          directionCn: "计算文件核查",
+          summary: "已清空",
+          content: "",
+          status: "completed",
+          orderIndex: -96,
+        });
+        return { success: true as const };
+      }),
+
+    draftPeerReview: protectedProcedure
+      .input(
+        z.object({
+          paperId: z.number().int().positive(),
+          language: z.enum(["zh", "en", "bilingual"]).default("bilingual"),
+          venue: z.enum(["general", "nature", "acs", "rsc", "jcp"]).default("general"),
+          skills: z.array(z.enum(skillCatalog.map((skill) => skill.id))).max(skillCatalog.length).optional(),
+        })
+      )
+      .query(async ({ input, ctx }) => {
+        const paper = await getPaperById(input.paperId);
+        if (!paper || paper.userId !== ctx.user.id || !paper.extractedText?.trim()) return null;
+        return await draftPeerReviewForPaper(input.paperId, {
+          language: input.language,
+          venue: input.venue,
+          skills: input.skills,
+        });
       }),
   }),
 });

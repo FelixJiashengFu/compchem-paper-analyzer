@@ -10,16 +10,21 @@ from typing import Annotated, Any, Literal
 from py_mini_racer import JSEvalException, mini_racer
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, validate_call
 
-from .documents import MAX_CHARS
+from .documents import MAX_ARTIFACT_CHARS, MAX_CHARS
 
 Text = Annotated[str, StringConstraints(pattern=r"\S", min_length=1, max_length=MAX_CHARS)]
+ArtifactText = Annotated[
+    str, StringConstraints(pattern=r"\S", min_length=1, max_length=MAX_ARTIFACT_CHARS)
+]
 Supplement = Annotated[str, Field(max_length=MAX_CHARS)]
 SkillID = Annotated[str, Field(pattern=r"^compchem-[a-z0-9-]{1,60}$")]
-Skills = Annotated[list[SkillID], Field(max_length=8)] | None
+Skills = Annotated[list[SkillID], Field(max_length=10)] | None
 Number = Annotated[float, Field(allow_inf_nan=False, ge=-1e12, le=1e12)]
 Positive = Annotated[float, Field(allow_inf_nan=False, ge=1e-6, le=1e9)]
 Unit = Literal["ev", "mev", "kj_mol", "kcal_mol", "hartree", "rydberg", "cm_inv", "kelvin", "nm"]
-Target = Literal["vasp", "qe", "lammps", "gaussian", "orca"]
+Target = Literal["vasp", "qe", "lammps", "gromacs", "cp2k", "gaussian", "orca"]
+ReviewLang = Literal["zh", "en", "bilingual"]
+ReviewVenue = Literal["general", "nature", "acs", "rsc", "jcp"]
 _PACKAGE = Path(__file__).parent
 _MARKER = "===== SUPPORTING INFORMATION (SI) ====="
 # V8's first isolates must not initialize simultaneously on Windows. A single
@@ -41,6 +46,14 @@ class Paper(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)]
     text: Text
     supplement: Supplement = ""
+
+
+class ArtifactInput(BaseModel):
+    """One computational chemistry input, output log or crystal structure file."""
+
+    model_config = ConfigDict(extra="forbid")
+    filename: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)]
+    content: ArtifactText
 
 
 @lru_cache(maxsize=1)
@@ -171,9 +184,9 @@ def find_evidence(
 
 @validate_call
 def compare_papers(
-    papers: Annotated[list[Paper], Field(min_length=2, max_length=6)],
+    papers: Annotated[list[Paper], Field(min_length=2, max_length=20)],
 ) -> dict[str, object]:
-    """Compare 2–6 named papers by methods, settings, and audit flags. Missing fields are unknown, not zero."""
+    """Compare 2–20 named papers by methods, settings, audit flags, and cross-protocol comparability warnings."""
     fields = (
         "software",
         "functionals",
@@ -218,19 +231,77 @@ def compare_papers(
             }
         )
     common = {k: sorted(set(rows[0][k]).intersection(*(r[k] for r in rows[1:]))) for k in fields}
+    engine_cmp = _run(
+        "compare",
+        [{"title": p.title, "text": p.text, "supplement": p.supplement} for p in papers],
+    )
     return {
         "papers": rows,
         "commonMethods": {k: v for k, v in common.items() if v},
         "differentOrMissing": [
             k for k in (*fields, *values) if any(row[k] != rows[0][k] for row in rows[1:])
         ],
+        "matrix": engine_cmp["matrix"],
+        "comparabilityWarnings": engine_cmp["comparabilityWarnings"],
+        "markdown": engine_cmp["markdown"],
+        "csv": engine_cmp["csv"],
+        "latex": engine_cmp["latex"],
     }
 
 
 @validate_call
-def generate_input(text: Text, target: Target) -> dict[str, object]:
-    """Draft an editable input template. Includes defaults and placeholders. Verify against the original paper before use. Never runs a calculation."""
-    return _run("deck", text, target)
+def parse_artifact(
+    content: ArtifactText,
+    filename: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)] = "artifact.txt",
+) -> dict[str, object]:
+    """Parse a computational input, output log or crystal structure (POSCAR, CIF, XYZ, INCAR, pw.in, LAMMPS, GROMACS, CP2K, Gaussian, ORCA) offline."""
+    return _run("parseArtifact", content, filename)
+
+
+@validate_call
+def verify_artifacts(
+    text: Text,
+    artifacts: Annotated[list[ArtifactInput], Field(min_length=1, max_length=20)],
+    supplement: Supplement = "",
+) -> dict[str, object]:
+    """Cross-audit paper (+ SI) claims against real computational input/output/structure files."""
+    _check_inputs(text, supplement, None)
+    return _run("verifyArtifacts", text, [a.model_dump() for a in artifacts], supplement)
+
+
+@validate_call
+def draft_peer_review(
+    text: Text,
+    supplement: Supplement = "",
+    skills: Skills = None,
+    language: ReviewLang = "bilingual",
+    venue: ReviewVenue = "general",
+    artifacts: Annotated[list[ArtifactInput], Field(max_length=20)] | None = None,
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)] = "Manuscript",
+) -> dict[str, object]:
+    """Generate structured Major/Minor peer-review comments with verbatim citations and a venue-specific checklist."""
+    _check_inputs(text, supplement, skills)
+    return _run(
+        "peerReview",
+        text,
+        supplement,
+        skills or [],
+        language,
+        venue,
+        [a.model_dump() for a in (artifacts or [])],
+        title,
+    )
+
+
+@validate_call
+def generate_input(
+    text: Text,
+    target: Target,
+    structure_content: Annotated[str, Field(max_length=MAX_ARTIFACT_CHARS)] = "",
+    structure_filename: Annotated[str, Field(max_length=180)] = "structure.xyz",
+) -> dict[str, object]:
+    """Draft an editable input template (vasp, qe, lammps, gromacs, cp2k, gaussian, orca). Optional POSCAR/CIF/XYZ structure populates coordinates and cell-derived k-mesh."""
+    return _run("deck", text, target, structure_content, structure_filename)
 
 
 @validate_call

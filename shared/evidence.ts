@@ -11,7 +11,7 @@ import type { EvidenceRef } from "./compchemTypes";
 export const HEADINGS: Array<{ name: string; re: RegExp }> = [
   {
     name: "Methods",
-    re: /^(?:(?:computational|simulation|experimental|theoretical|calculation)\s+(?:and\s+\w+\s+)?(?:details?|methods?|methodology|setup|section)|(?:online\s+)?methods?|methodology|(?:materials?|models?|theory)\s+and\s+methods?|methods?\s+and\s+(?:materials?|models?)|计算方法(?:与模型)?|模拟细节|计算细节|模拟方法|理论方法)$/i,
+    re: /^(?:(?:computational|simulation|experimental|theoretical|calculation)\s+(?:and\s+\w+\s+)?(?:details?|methods?|methodology|procedures?|setup|section)|(?:computational|simulation|theoretical)\s+methods?\s+and\s+(?:simulation\s+)?(?:details?|parameters?|models?|protocols?)|parameters?\s+and\s+protocols?\s+of\s+(?:molecular\s+dynamics|dft|simulations?)|(?:online\s+)?methods?|methodology|(?:materials?|models?|theory)\s+and\s+methods?|methods?\s+and\s+(?:materials?|models?)|计算方法(?:与模型)?|模拟细节|计算细节|模拟方法|理论方法)$/i,
   },
   {
     name: "Results",
@@ -108,6 +108,19 @@ export function isDenied(text: string, start: number, end: number): boolean {
   if (DENIED_BEFORE.test(before)) return true;
   // "Newer schemes, such as D3 or D4, may describe the surface better."
   if (/(?:\bsuch\s+as|\be\.g\.,?)\s[^.;]{0,50}$/i.test(before) && /^[^.;]{0,60}\b(?:may|might|could|would)\b/i.test(text.slice(end, end + 90))) return true;
+  // Concessive "Although X is ..., this study adopted Y" and "benchmarked against X".
+  const sent = sentenceSpan(text, start, 240);
+  const fullBefore = text.slice(sent.start, start);
+  const fullAfter = text.slice(end, sent.end);
+  if (
+    /\b(?:although|though|even\s+though)\s+[^.;]{0,120}$/i.test(fullBefore) &&
+    /^[^.;]{0,120},\s*(?:this\s+(?:study|work|paper)|we)\s+(?:adopted|used|employed|chose|selected|performed)/i.test(fullAfter)
+  ) {
+    return true;
+  }
+  if (/\b(?:benchmarked|validated)\s+against\s+(?:the\s+)?$/i.test(fullBefore)) {
+    return true;
+  }
   const after = text
     .slice(end, end + 70)
     .split(STOP)[0]

@@ -5,8 +5,10 @@ import { Button } from "@/components/ui/button";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { LlmSettingsPanel } from "@/components/LlmSettingsPanel";
 import { buildComparisonMarkdown } from "@shared/buildReport";
-import type { ComparePaperProfile } from "@shared/compchemTypes";
+import { comparePaperProfiles, renderComparisonCsv, renderComparisonLatex } from "@shared/compareEngine";
+import type { ComparePaperProfile, CompChemPreScan } from "@shared/compchemTypes";
 import { describeSettings } from "@shared/settings";
+import { downloadText } from "@/lib/utils";
 import {
   ArrowLeft,
   Download,
@@ -15,6 +17,7 @@ import {
   Settings2,
   Sparkles,
   AlertCircle,
+  AlertTriangle,
 } from "lucide-react";
 import {
   BarChart,
@@ -71,16 +74,47 @@ export default function ComparePage() {
     });
   }, [profiles]);
 
-  const handleExport = () => {
+  const compareReport = useMemo(() => {
+    if (!profiles || profiles.length < 2) return null;
+    const emptyScan: CompChemPreScan = {
+      software: [], functionals: [], dispersion: [], basisSets: [], postHfMethods: [],
+      forceFields: [], mlPotentials: [], solvationModels: [], ensembles: [], thermostats: [],
+      enhancedSampling: [], openScienceLinks: [], hasSiMention: false, hasBsse: false,
+      hasZpe: false, hasSpinPolarization: false, hasDftPlusU: false, hasBondConstraints: false,
+      hasConvergenceSpec: false, hasErrorBars: false, hasPmeOrEwald: false,
+      hasFixedChargeWarningCandidate: false, hasOpenShellHint: false, hasBandGapOrCtHint: false,
+      hasPeriodicDft: false, cutoffEvValues: [], cutoffRyValues: [], mdTimestepFsValues: [],
+      mdDurationNsValues: [], pbcCutoffAngstromValues: [], boxLengthAngstromValues: [],
+      kPointMeshes: [], temperatureKValues: [], numericHints: [],
+    };
+    return comparePaperProfiles(
+      profiles.map((p) => ({
+        title: p.title,
+        preScan: p.meta?.preScan ?? {
+          ...emptyScan,
+          software: (p.params?.software ?? []).map((name) => ({ name, count: 1 })),
+          functionals: (p.params?.functionals ?? []).map((name) => ({ name, count: 1 })),
+          dispersion: (p.params?.dispersion ?? []).map((name) => ({ name, count: 1 })),
+          forceFields: (p.params?.forceFieldsOrPotentials ?? []).map((name) => ({ name, count: 1 })),
+          solvationModels: (p.params?.solvation ?? []).map((name) => ({ name, count: 1 })),
+        },
+        audit: p.audit,
+      }))
+    );
+  }, [profiles]);
+
+  const handleExport = (fmt: "md" | "csv" | "latex") => {
     if (!profiles || profiles.length === 0) return;
+    if (fmt === "csv" && compareReport) {
+      downloadText(renderComparisonCsv(compareReport), `CompChem-多论文对比-${profiles.length}篇.csv`, "text/csv;charset=utf-8");
+      return;
+    }
+    if (fmt === "latex" && compareReport) {
+      downloadText(renderComparisonLatex(compareReport), `CompChem-多论文对比-${profiles.length}篇.tex`, "application/x-tex;charset=utf-8");
+      return;
+    }
     const md = buildComparisonMarkdown(profiles, synthesis ?? undefined);
-    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `CompChem-多论文对比报告-${profiles.length}篇.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadText(md, `CompChem-多论文对比报告-${profiles.length}篇.md`, "text/markdown;charset=utf-8");
   };
 
   /** Values the scanner found, for fields that the model left empty. */
@@ -173,10 +207,28 @@ export default function ComparePage() {
             variant="outline"
             size="sm"
             disabled={!profiles || profiles.length === 0}
-            onClick={handleExport}
+            onClick={() => handleExport("md")}
             className="border-border/40 text-muted-foreground hover:text-foreground gap-1.5"
           >
-            <Download className="w-3.5 h-3.5" /> 导出对比 Markdown
+            <Download className="w-3.5 h-3.5" /> Markdown
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!compareReport}
+            onClick={() => handleExport("csv")}
+            className="border-border/40 text-muted-foreground hover:text-foreground gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" /> CSV
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!compareReport}
+            onClick={() => handleExport("latex")}
+            className="border-border/40 text-muted-foreground hover:text-foreground gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" /> LaTeX
           </Button>
         </div>
       </nav>
@@ -229,6 +281,25 @@ export default function ComparePage() {
           </div>
         ) : (
           <>
+            {/* Cross-protocol comparability warnings */}
+            {compareReport && compareReport.comparabilityWarnings.length > 0 && (
+              <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4" /> 跨论文不可比协议预警（{compareReport.comparabilityWarnings.length} 项）
+                </h3>
+                <ul className="space-y-1.5 text-xs text-foreground/90">
+                  {compareReport.comparabilityWarnings.map((w, idx) => (
+                    <li key={idx}>
+                      <span className={w.severity === "high" ? "text-amber-300 font-semibold" : "text-sky-300 font-semibold"}>
+                        [{w.severity === "high" ? "高风险" : "注意"}] {w.title}：
+                      </span>
+                      <span className="text-muted-foreground">{w.detail}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {/* Matrix table */}
             <div className="glass-card rounded-2xl p-5 overflow-x-auto">
               <table className="w-full text-xs border-collapse min-w-[680px]">

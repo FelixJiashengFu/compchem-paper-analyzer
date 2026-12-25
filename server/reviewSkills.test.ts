@@ -8,7 +8,7 @@ const dft = "compchem-periodic-dft";
 describe("method review", () => {
   it("exports a serializable catalog and bilingual manual checklists", () => {
     expect(JSON.parse(JSON.stringify(skillCatalog))).toEqual(skillCatalog);
-    expect(skillCatalog).toHaveLength(8);
+    expect(skillCatalog).toHaveLength(10);
     const ids = skillCatalog.map(skill => skill.id);
     const result = reviewSkills("", ids);
     expect(result.map(item => item.id)).toEqual(ids);
@@ -71,6 +71,18 @@ describe("method review", () => {
       "The transition state had one imaginary frequency.",
       "过渡态出现一个虚频。",
       "Unstable mode",
+    ],
+    [
+      "electrocatalysis",
+      "OER electrocatalysis used the CHE model and VASPsol with dipole correction.",
+      "电催化计算采用计算氢电极（CHE）和偶极校正。",
+      "Potential model",
+    ],
+    [
+      "qmmm",
+      "QM/MM used electrostatic embedding with link atoms and MM-PBSA.",
+      "量子力学/分子力学采用静电嵌入和连接原子。",
+      "Partition & embedding",
     ],
   ])(
     "finds literal %s passages in English and Chinese",

@@ -61,6 +61,6 @@ with (
         bundle.writestr(path, built.read(path))
         if path.endswith("/SKILL.md"):
             skills.writestr(path.split("/skills/", 1)[1], built.read(path))
-    if len(skills.namelist()) != 8 or "compchem_paper_analyzer/engine.js" not in bundle.namelist():
+    if len(skills.namelist()) != 10 or "compchem_paper_analyzer/engine.js" not in bundle.namelist():
         raise ValueError("Missing analysis engine or skill guides")
     print(bundle.filename, skills.filename, sep="\n")

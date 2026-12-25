@@ -23,7 +23,15 @@ import type {
   QuantitativeResult,
   StructuredParams,
 } from "../shared/compchemTypes";
-import { checkRunLengths, checkUnitPairs } from "../shared/consistency";
+import {
+  checkCheOverpotential,
+  checkEyringBarrier,
+  checkGibbsHelmholtz,
+  checkKPointCellConsistency,
+  checkRunLengths,
+  checkUnitPairs,
+  checkWavelengthEnergy,
+} from "../shared/consistency";
 import { bestQuote, preparePaper, statements, type Hit } from "../shared/evidence";
 import { functionalInfo } from "../shared/methodKeywords";
 import { usedMethods } from "../shared/settings";
@@ -601,6 +609,78 @@ export function runCompChemAudit(params: {
       recommendation: mismatched.length ? "两个数至少有一个写错，引用前请核对原始数据。" : undefined,
     }, (mismatched[0] ?? pairs[0]).evidence);
   }
+
+  const addConsistencyGroup = (
+    id: string,
+    category: AuditCheck["category"],
+    title: string,
+    findings: ReturnType<typeof checkUnitPairs>,
+    passMsg: string,
+    recMsg: string
+  ) => {
+    if (!findings.length) return;
+    const bad = findings.filter((f) => !f.ok);
+    add({
+      id,
+      category,
+      title,
+      status: bad.length ? "fail" : "pass",
+      detail: bad.length
+        ? bad.slice(0, 4).map((f) => `${f.stated}（理论应为 ${f.expected}）${f.hint ? `：${f.hint}` : ""}`).join("；")
+        : passMsg,
+      recommendation: bad.length ? recMsg : undefined,
+    }, (bad[0] ?? findings[0]).evidence);
+  };
+
+  const wlFindings = checkWavelengthEnergy(paperText);
+  addConsistencyGroup(
+    "consistency-wavelength-energy",
+    "Error & Validation",
+    "光谱波长与跃迁能换算",
+    wlFindings,
+    `已核算 ${wlFindings.length} 处波长–能量/波数对照，均符合 E = hc/λ。`,
+    "核对光学波长 (nm) 与激发能/带隙 (eV 或 cm⁻¹) 换算。"
+  );
+
+  const ghFindings = checkGibbsHelmholtz(paperText);
+  addConsistencyGroup(
+    "consistency-gibbs-helmholtz",
+    "Error & Validation",
+    "热力学关系（ΔG = ΔH − TΔS）",
+    ghFindings,
+    `已核算 ${ghFindings.length} 处 ΔG/ΔH/TΔS 关系，数值自洽。`,
+    "核对 ΔS 单位（J vs kJ / cal vs kcal）以及 ΔH − TΔS 正负号。"
+  );
+
+  const eyringFindings = checkEyringBarrier(paperText);
+  addConsistencyGroup(
+    "consistency-eyring",
+    "Error & Validation",
+    "Eyring 能垒与速率常数一致性",
+    eyringFindings,
+    `已核算 ${eyringFindings.length} 处活化自由能 ΔG‡ 与速率常数 k，量级一致。`,
+    "核对 ΔG‡ 单位、反应温度及标准态/透射系数假设。"
+  );
+
+  const kCellFindings = checkKPointCellConsistency(paperText);
+  addConsistencyGroup(
+    "consistency-kpoint-cell",
+    "Numerical Precision",
+    "晶胞尺寸 × k 点网格与间距自洽",
+    kCellFindings,
+    `已核算 ${kCellFindings.length} 处晶胞–k点–间距关系。${kCellFindings.find((f) => f.hint)?.hint ?? ""}`,
+    "核对晶格矢量长度与 Monkhorst-Pack 网格及 KSPACING 约定（是否含 2π）。"
+  );
+
+  const cheFindings = checkCheOverpotential(paperText);
+  addConsistencyGroup(
+    "consistency-che-overpotential",
+    "Error & Validation",
+    "电催化 CHE 过电位核算（OER/ORR）",
+    cheFindings,
+    `已核算 ${cheFindings.length} 处 CHE 极限电位与过电位，换算一致。`,
+    "依据 U⁰ = 1.23 V 核对 OER (U_L − 1.23) 或 ORR (1.23 − U_L)。"
+  );
 
   const quantList: QuantitativeResult[] = structuredParams?.quantitativeResults ?? [];
   const grounding = verifyNumericGrounding(paperText, quantList);

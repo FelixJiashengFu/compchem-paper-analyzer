@@ -20,7 +20,8 @@ vi.mock("./db", () => ({
   createAnalysis: vi.fn(),
 }));
 
-import { getPaperById, getPapersByUserId, getAnalysesByPaperId } from "./db";
+import { getPaperById, getPapersByUserId, getAnalysesByPaperId, upsertAnalysisByDirection } from "./db";
+import { verifyQaReplyGrounding } from "./paperAnalysis";
 
 const mockPaper = {
   id: 1,
@@ -219,5 +220,37 @@ describe("paper.list / getBundle / getCompareProfiles", () => {
     const caller = appRouter.createCaller(createAuthContext(999));
     expect(await caller.paper.getAnalyses({ paperId: 1 })).toEqual([]);
     expect(await caller.paper.getBundle({ paperId: 1 })).toBeNull();
+  });
+
+  it("verifies artifacts, drafts peer reviews, and verifies QA reply numbers", async () => {
+    const extractedText =
+      "[Page 3]\nMethods\nVASP 6.3 used PBE with ENCUT = 520 eV. Adsorption energy was −0.34 eV.";
+    vi.mocked(getPaperById).mockResolvedValue({ ...mockPaper, extractedText });
+    vi.mocked(getAnalysesByPaperId).mockResolvedValue(mockAnalyses);
+    vi.mocked(upsertAnalysisByDirection).mockResolvedValue({} as any);
+
+    const caller = appRouter.createCaller(createAuthContext(1));
+    const diff = await caller.paper.verifyArtifacts({
+      paperId: 1,
+      artifacts: [{ filename: "INCAR", content: "ENCUT = 400\nGGA = PE\n" }],
+    });
+    expect(diff.summary.mismatched).toBe(1);
+    expect(upsertAnalysisByDirection).toHaveBeenCalled();
+
+    const pr = await caller.paper.draftPeerReview({
+      paperId: 1,
+      language: "bilingual",
+      venue: "nature",
+    });
+    expect(pr?.venue).toBe("nature");
+    expect(pr?.markdown).toContain("Nature Portfolio");
+
+    const qaGround = verifyQaReplyGrounding(
+      extractedText,
+      "The adsorption energy is -0.34 eV, while cutoff is 999 eV.\n```ini\nENCUT = 888\n```"
+    );
+    expect(qaGround.totalChecked).toBe(2); // 888 eV inside code fence ignored
+    expect(qaGround.verifiedCount).toBe(1);
+    expect(qaGround.unverified).toEqual([{ rawValue: "999", unit: "eV" }]);
   });
 });

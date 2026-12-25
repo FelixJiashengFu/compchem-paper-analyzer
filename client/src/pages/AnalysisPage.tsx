@@ -28,6 +28,8 @@ import {
   ExternalLink,
   Search,
   GitCompare,
+  FileCode2,
+  FileCheck2,
 } from "lucide-react";
 import {
   buildBibTeX,
@@ -43,12 +45,16 @@ import { downloadText } from "@/lib/utils";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { LlmSettingsPanel } from "@/components/LlmSettingsPanel";
 import { AuditDashboard, GRADE_BADGE } from "@/components/AuditDashboard";
+import { ArtifactDiffView } from "@/components/ArtifactDiffView";
 import { CompChemLab } from "@/components/CompChemLab";
 import { PaperQaPanel } from "@/components/PaperQaPanel";
 import { PaperReviewPanel } from "@/components/PaperReviewPanel";
+import { PeerReviewPanel } from "@/components/PeerReviewPanel";
 import type {
   CompChemParameterItem,
   PaperMeta,
+  PeerReviewLanguage,
+  PeerReviewVenue,
   StructuredParams,
 } from "@shared/compchemTypes";
 
@@ -59,6 +65,8 @@ type ViewMode =
   | { kind: "params" }
   | { kind: "qa" }
   | { kind: "review" }
+  | { kind: "artifacts" }
+  | { kind: "peerReview" }
   | { kind: "lab" };
 
 function StatusBadge({ status }: { status: string }) {
@@ -344,6 +352,9 @@ export default function AnalysisPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [siBusy, setSiBusy] = useState(false);
   const [siMessage, setSiMessage] = useState<string | null>(null);
+  const [prLang, setPrLang] = useState<PeerReviewLanguage>("bilingual");
+  const [prVenue, setPrVenue] = useState<PeerReviewVenue>("general");
+  const [uploadedArtifactFiles, setUploadedArtifactFiles] = useState<Array<{ filename: string; content: string }>>([]);
   const siInputRef = useRef<HTMLInputElement>(null);
 
   const utils = trpc.useUtils();
@@ -374,7 +385,26 @@ export default function AnalysisPage() {
     onSuccess: invalidate,
   });
 
-  // Keyboard shortcuts: 1-5 jump workbench tabs, j/k navigate chapters
+  const verifyArtifactsMutation = trpc.paper.verifyArtifacts.useMutation({
+    onSuccess: () => {
+      invalidate();
+      void utils.paper.draftPeerReview.invalidate({ paperId });
+    },
+  });
+
+  const clearArtifactsMutation = trpc.paper.clearArtifacts.useMutation({
+    onSuccess: () => {
+      invalidate();
+      void utils.paper.draftPeerReview.invalidate({ paperId });
+    },
+  });
+
+  const { data: peerReviewDraft, isFetching: prFetching } = trpc.paper.draftPeerReview.useQuery(
+    { paperId, language: prLang, venue: prVenue },
+    { enabled: paperId > 0 && view.kind === "peerReview" }
+  );
+
+  // Keyboard shortcuts: 1-7 jump workbench tabs, j/k navigate chapters
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -386,6 +416,8 @@ export default function AnalysisPage() {
       else if (e.key === "3") setView({ kind: "qa" });
       else if (e.key === "4") setView({ kind: "lab" });
       else if (e.key === "5") setView({ kind: "review" });
+      else if (e.key === "6") setView({ kind: "artifacts" });
+      else if (e.key === "7") setView({ kind: "peerReview" });
       else if (e.key === "j" && totalSections > 0) {
         setView((prev) => ({
           kind: "section",
@@ -428,7 +460,8 @@ export default function AnalysisPage() {
     );
   }
 
-  const { paper, analyses, meta, params: structuredParams, audit, qa } = bundle;
+  const { paper, analyses, meta, params: structuredParams, audit, qa, artifactDiff } = bundle;
+  const structureArtifact = artifactDiff?.artifacts.find((a) => a.structure) ?? null;
   const completedCount = analyses.filter((a) => a.status === "completed").length;
   const totalCount = analyses.length;
   const safeIdx =
@@ -855,6 +888,18 @@ export default function AnalysisPage() {
                     sub: "原文线索与审稿问题 · 5",
                     Icon: ListChecks,
                   },
+                  {
+                    kind: "artifacts" as const,
+                    label: "计算文件核对",
+                    sub: artifactDiff ? `${artifactDiff.artifacts.length} 文件 · ${artifactDiff.summary.mismatched} 偏差` : "INCAR/POSCAR/日志 · 6",
+                    Icon: FileCode2,
+                  },
+                  {
+                    kind: "peerReview" as const,
+                    label: "审稿意见与清单",
+                    sub: "双语 Major/Minor · 7",
+                    Icon: FileCheck2,
+                  },
                 ].map(({ kind, label, sub, Icon }) => {
                   const active = view.kind === kind;
                   return (
@@ -985,7 +1030,13 @@ export default function AnalysisPage() {
                 />
               )}
 
-              {view.kind === "lab" && <CompChemLab preScan={meta?.preScan} params={structuredParams} />}
+              {view.kind === "lab" && (
+                <CompChemLab
+                  preScan={meta?.preScan}
+                  params={structuredParams}
+                  structureArtifact={structureArtifact}
+                />
+              )}
 
               {view.kind === "review" && (
                 <PaperReviewPanel
@@ -993,6 +1044,40 @@ export default function AnalysisPage() {
                   paperId={paperId}
                   title={paper.title || paper.fileName}
                   extracting={paper.status === "uploading" || paper.status === "extracting"}
+                />
+              )}
+
+              {view.kind === "artifacts" && (
+                <ArtifactDiffView
+                  preScan={meta?.preScan}
+                  artifacts={artifactDiff?.artifacts ?? []}
+                  diffOverride={artifactDiff}
+                  busy={verifyArtifactsMutation.isPending}
+                  onAddArtifacts={(_items, rawFiles) => {
+                    if (rawFiles?.length) {
+                      const map = new Map(uploadedArtifactFiles.map((f) => [f.filename, f]));
+                      for (const f of rawFiles) map.set(f.filename, f);
+                      const merged = Array.from(map.values()).slice(0, 20);
+                      setUploadedArtifactFiles(merged);
+                      verifyArtifactsMutation.mutate({ paperId, artifacts: merged });
+                    }
+                  }}
+                  onClearArtifacts={() => {
+                    setUploadedArtifactFiles([]);
+                    clearArtifactsMutation.mutate({ paperId });
+                  }}
+                />
+              )}
+
+              {view.kind === "peerReview" && (
+                <PeerReviewPanel
+                  title={paper.title || paper.fileName}
+                  draftOverride={peerReviewDraft}
+                  language={prLang}
+                  venue={prVenue}
+                  onLanguageChange={setPrLang}
+                  onVenueChange={setPrVenue}
+                  busy={prFetching}
                 />
               )}
 

@@ -10,7 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from . import api
-from .documents import read_document
+from .documents import read_artifact_document, read_document
 
 TOOLS = (
     api.list_skills,
@@ -20,6 +20,9 @@ TOOLS = (
     api.verify_numbers,
     api.compare_papers,
     api.generate_input,
+    api.parse_artifact,
+    api.verify_artifacts,
+    api.draft_peer_review,
     api.convert_energy,
     api.eyring_rate,
     api.population_ratio,
@@ -29,19 +32,43 @@ TOOLS = (
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 
 
-def analyze_file(
-    path: str, supplement_path: str | None = None, skills: api.Skills = None
-) -> dict[str, object]:
-    """Analyze a local PDF, DOCX, TXT or MD under COMPCHEM_PAPER_ROOT. File access is disabled unless the host sets that directory. Returns findings and excerpts."""
+def _paper_root() -> Path:
     configured = os.environ.get("COMPCHEM_PAPER_ROOT", "").strip()
     if not configured or not Path(configured).is_absolute():
         raise ValueError(
             "File access disabled. Set COMPCHEM_PAPER_ROOT to an absolute paper directory."
         )
-    root = Path(configured)
+    return Path(configured)
+
+
+def analyze_file(
+    path: str, supplement_path: str | None = None, skills: api.Skills = None
+) -> dict[str, object]:
+    """Analyze a local PDF, DOCX, TXT or MD under COMPCHEM_PAPER_ROOT. File access is disabled unless the host sets that directory. Returns findings and excerpts."""
+    root = _paper_root()
     text = read_document(path, root=root)
     si = read_document(supplement_path, root=root) if supplement_path else ""
     return api.analyze_paper(text, si, skills)
+
+
+def verify_artifact_files(
+    paper_path: str,
+    artifact_paths: list[str],
+    supplement_path: str | None = None,
+) -> dict[str, object]:
+    """Cross-audit a paper under COMPCHEM_PAPER_ROOT against local computational input/output/structure files under COMPCHEM_PAPER_ROOT."""
+    if not artifact_paths or len(artifact_paths) > 20:
+        raise ValueError("Supply between 1 and 20 artifact paths.")
+    root = _paper_root()
+    text = read_document(paper_path, root=root)
+    si = read_document(supplement_path, root=root) if supplement_path else ""
+    loaded = [
+        api.ArtifactInput(
+            filename=Path(p).name or p, content=read_artifact_document(p, root=root)
+        )
+        for p in artifact_paths
+    ]
+    return api.verify_artifacts(text, loaded, si)
 
 
 def create_server() -> FastMCP:
@@ -63,7 +90,7 @@ def create_server() -> FastMCP:
 
         return call
 
-    for fn in (*TOOLS, analyze_file):
+    for fn in (*TOOLS, analyze_file, verify_artifact_files):
         app.add_tool(background(fn), annotations=READ_ONLY, structured_output=True)
 
     @app.resource("compchem://skills/catalog", mime_type="application/json")
@@ -92,6 +119,16 @@ def create_server() -> FastMCP:
             "reference state and sampling protocol before comparing values. Use find_evidence "
             "to locate differences and verify_numbers to check each quoted number in its own paper. "
             "Separate unknown settings from confirmed differences. Flag non-comparable results."
+        )
+
+    @app.prompt()
+    def reproducibility_audit() -> str:
+        """Cross-check manuscript claims against computational artifacts and draft a structured review."""
+        return (
+            "Use analyze_paper on the manuscript (+ SI), verify_artifacts (or verify_artifact_files) "
+            "on any attached INCAR/POSCAR/CIF/XYZ/pw.in/LAMMPS/MDP/CP2K/Gaussian/ORCA files, and "
+            "draft_peer_review to organize Major/Minor concerns with verbatim page citations and a "
+            "venue checklist. Never fabricate settings not supported by quoted evidence."
         )
 
     return app

@@ -251,8 +251,18 @@ function detectTerms(paper: PaperSource, patterns: TermPattern[]): DetectedTerm[
   const found = new Map<string, Span[]>();
   for (const p of patterns) {
     for (const hit of statements(paper, p.re)) {
-      if (p.context && !p.context.test(paper.text.slice(Math.max(0, hit.start - 90), hit.end + 90))) continue;
+      const ctxSlice = paper.text.slice(Math.max(0, hit.start - 90), hit.end + 90);
+      if (p.context && !p.context.test(ctxSlice)) continue;
       const name = typeof p.name === "string" ? p.name : p.name(hit.match[0]);
+      // Microsolvation explicit water molecules inside a continuum (SMD/PCM) cavity are not bulk explicit-water MD solvation.
+      if (
+        name === "Explicit Water" &&
+        /(?:\b(?:a\s+few|several|one|two|three|four|five|six|\d{1,2})\s+explicit\s+water\s+molecules?\b|mixed\s+explicit\s*\/\s*(?:continuum|implicit)|explicit\s+water\s+molecules?[^.;]{0,90}(?:\bSMD\b|\bPCM\b|\bCOSMO\b))/i.test(
+          paper.text.slice(Math.max(0, hit.start - 110), hit.end + 110)
+        )
+      ) {
+        continue;
+      }
       const spans = found.get(name) ?? [];
       if (!spans.some(s => s.start === hit.start)) spans.push(hit);
       found.set(name, spans);
@@ -453,6 +463,8 @@ function readRunLengths({ text, locator }: PaperSource) {
     if (/\d\s*-\s*$/.test(before) && !/^\s*(?:long|simulation|traject|runs?\b|production)/i.test(after)) continue;
     // "After 6 ns the RMSD is stable" names a moment, "after 2 ns of heating" a run.
     if (/\bafter\s*$/i.test(text.slice(sentence.start, span.start)) && !/^\s*(?:of\b|equilib|heat|anneal)/i.test(after)) continue;
+    // "reached equilibrium after approximately 100 to 200 ns" reports convergence timing, not trajectory duration.
+    if (/\b(?:reached|attained|achieved)\s+equilibri\w*\s+after\b[^.;]{0,60}$/i.test(text.slice(sentence.start, span.start))) continue;
     // The nearest cue in the clause decides; without one, the previous run does.
     const distance = (re: RegExp) => {
       const left = lastEnd(before.slice(-60), re) + Math.max(0, before.length - 60);
@@ -461,12 +473,32 @@ function readRunLengths({ text, locator }: PaperSource) {
     };
     const toEq = distance(EQUILIBRATION);
     const toProd = distance(PRODUCTION);
-    const list =
-      toEq === Infinity && toProd === Infinity ? previous : toEq < toProd ? equilibration : production;
+    const fullBefore = text.slice(sentence.start, span.start);
+    const stageTransition =
+      toEq === Infinity &&
+      toProd === Infinity &&
+      previous === equilibration &&
+      /\b(?:followed\s+by|then)\b/i.test(fullBefore.slice(-80));
+    let list =
+      stageTransition
+        ? production
+        : toEq === Infinity && toProd === Infinity
+          ? previous
+          : toEq < toProd
+            ? equilibration
+            : production;
+    const nextSent = text.slice(sentence.end, Math.min(text.length, sentence.end + 140)).trim();
+    if (
+      list === production &&
+      toProd === Infinity &&
+      /^(?:Equilibration|Thermalization)\s+(?:was|were|is)\s+(?:confirmed|verified|assessed|achieved|checked|monitored)/i.test(nextSent)
+    ) {
+      list = equilibration;
+    }
     previous = list;
     const n = Number(m[1]);
     const reading = { value: m[2] === "ps" ? n / 1000 : m[2] === "ns" ? n : n * 1000, ...span };
-    if (list === equilibration && toEq === Infinity) inherited = reading;
+    if (list === equilibration && toEq === Infinity && !/Equilibration\s+(?:was|were|is)/i.test(nextSent)) inherited = reading;
     list.push(reading);
   }
   // "Equilibrated for 9 ps (NPT), followed by 10 ps (NVT)" and nothing else: the last part is the run.
@@ -481,7 +513,7 @@ function readRunLengths({ text, locator }: PaperSource) {
   };
   return {
     production: within(stated(production), 0.001, 1_000_000),
-    equilibration: within(equilibration, 0.001, 1_000_000),
+    equilibration: within(stated(equilibration), 0.001, 1_000_000),
   };
 }
 
@@ -511,7 +543,7 @@ const TEMPERATURE = new RegExp(
 const SIMULATED = /molecular\s+dynamics|\b(?:AI|BO)?MD\b|simulat|\bN[VP]T\b|thermostat|equilibrat|monte\s+carlo|\bGCMC\b|trajector|模拟|分子动力学/i;
 const MEASURED = /\bBET\b|diffraction|\bXRD\b|calorimet|\bmeasured\b|experiment|N2\s+(?:adsorption|isotherm)|实验测/i;
 
-function readTemperatures(text: string) {
+function readTemperatures({ text, locator }: PaperSource) {
   const all: Reading[] = [];
   const simulated: Reading[] = [];
   for (const m of Array.from(text.matchAll(TEMPERATURE))) {
@@ -524,11 +556,15 @@ function readTemperatures(text: string) {
     all.push(...readings);
     const sentence = sentenceSpan(text, span.start);
     const words = text.slice(sentence.start, sentence.end);
+    const prefix = text.slice(Math.max(sentence.start, span.start - 20), span.start);
+    // Threshold comparisons in Results ("For T > 100 K") are not simulation temperature points.
+    if (/(?:[><≥≤≳≲]|above|below|exceeding|over|under)\s*$/i.test(prefix)) continue;
     if (SIMULATED.test(words) && !MEASURED.test(words)) {
       simulated.push(...readings);
     }
   }
-  return { all, simulated };
+  const simMethods = simulated.filter(r => locator.source(r.start).includes("Methods"));
+  return { all, simulated: simMethods.length ? simMethods : simulated };
 }
 
 /** A docking search box is not a periodic cell. */
@@ -754,7 +790,18 @@ export function scanCompChemPaper(rawText: string): CompChemPreScan {
 
   const software = detectTerms(paper, SOFTWARE_PATTERNS);
   const functionals = preferSpecific(detectTerms(paper, FUNCTIONAL_PATTERNS), "HSE (unspecified)", /^HSE0/);
-  const dispersion = preferSpecific(detectTerms(paper, DISPERSION_PATTERNS), "D3 (unspecified)", /^D3\(/);
+  const rawDispersion = detectTerms(paper, DISPERSION_PATTERNS);
+  // Collapse "D3 (unspecified)" into D3(BJ)/D3(0) only when it is not separately used in Methods.
+  const d3Unspec = rawDispersion.find(d => d.name === "D3 (unspecified)");
+  const hasSpecificD3 = rawDispersion.some(d => /^D3\(/.test(d.name));
+  const keepUnspecD3 =
+    Boolean(d3Unspec) &&
+    hasSpecificD3 &&
+    Boolean(d3Unspec!.evidence?.source.includes("Methods")) &&
+    !d3Unspec!.mentionOnly;
+  const dispersion = keepUnspecD3
+    ? rawDispersion
+    : preferSpecific(rawDispersion, "D3 (unspecified)", /^D3\(/);
   const basisSets = detectTerms(paper, BASIS_PATTERNS);
   const forceFields = detectTerms(paper, FORCE_FIELD_PATTERNS);
   const enhancedSampling = detectTerms(paper, ENHANCED_SAMPLING_PATTERNS);
@@ -762,7 +809,7 @@ export function scanCompChemPaper(rawText: string): CompChemPreScan {
 
   const cutoffs = readEnergyCutoffs(text, has(/^CP2K$/));
   const lengths = readRunLengths(paper);
-  const temperatures = readTemperatures(text);
+  const temperatures = readTemperatures(paper);
   const meshes = readMeshes(text);
   const versions = readVersions(paper, software);
   const levels = readLevels(paper);

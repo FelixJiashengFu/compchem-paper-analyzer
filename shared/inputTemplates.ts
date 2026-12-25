@@ -6,11 +6,13 @@
  *   - VASP (INCAR + KPOINTS)
  *   - Quantum ESPRESSO (pw.in)
  *   - LAMMPS (in.lammps)
+ *   - GROMACS (md.mdp)
+ *   - CP2K (cp2k.inp)
  *   - Gaussian 16 (.gjf)
  *   - ORCA 6 (.inp)
  */
 
-import type { CompChemPreScan, StructuredParams } from "./compchemTypes";
+import type { CompChemPreScan, ParsedArtifact, StructuredParams } from "./compchemTypes";
 import { PHYS_CONST, suggestKPointMesh } from "./compchemCalc";
 import { usedMethods } from "./settings";
 import {
@@ -21,7 +23,7 @@ import {
   type FunctionalInfo,
 } from "./methodKeywords";
 
-export type InputDeckTarget = "vasp" | "qe" | "lammps" | "gaussian" | "orca";
+export type InputDeckTarget = "vasp" | "qe" | "lammps" | "gromacs" | "cp2k" | "gaussian" | "orca";
 
 export interface InputDeckResult {
   target: InputDeckTarget;
@@ -86,13 +88,15 @@ function parseMesh(raw?: string): [number, number, number] | null {
 export function generateInputDeck(
   target: InputDeckTarget,
   scan?: CompChemPreScan,
-  params?: StructuredParams | null
+  params?: StructuredParams | null,
+  structureArtifact?: ParsedArtifact | null
 ): InputDeckResult {
   const preScan = scan && usedMethods(scan);
   const { name: func, info, basis } = methodFor(target, preScan, params);
   const { kind: dispKind, label: disp } = dispersionOf(preScan, params);
   const funcLabel = func ?? "未检出";
-  const system = params?.systemStudied;
+  const struct = structureArtifact?.structure;
+  const system = struct?.formula ? `${params?.systemStudied ? params.systemStudied + " " : ""}[${struct.formula}]`.trim() : params?.systemStudied;
   /** Every number says whether it was read in the paper or is only a default. */
   const origin = (found: unknown, comment = "!") => `  ${comment} ${found ? "from the paper" : "default, not stated in the paper"}`;
   const cutoffFound = Boolean(preScan?.cutoffEvValues.length || preScan?.cutoffRyValues.length);
@@ -102,9 +106,12 @@ export function generateInputDeck(
       ? Math.round(Math.max(...preScan.cutoffRyValues) * PHYS_CONST.RYDBERG_TO_EV)
       : 520;
   const paperMesh = parseMesh(params?.kPoints[0]) ?? parseMesh(preScan?.kPointMeshes[0]);
-  const kMesh = paperMesh ?? suggestKPointMesh(12, 12, 12, 0.04).mesh;
+  const cellMesh = struct?.cellLengthsA
+    ? suggestKPointMesh(struct.cellLengthsA[0], struct.cellLengthsA[1], struct.cellLengthsA[2], 0.04).mesh
+    : null;
+  const kMesh = paperMesh ?? cellMesh ?? suggestKPointMesh(12, 12, 12, 0.04).mesh;
   const spinStated = Boolean(preScan?.hasSpinPolarization);
-  const isSpin = spinStated || Boolean(preScan?.hasOpenShellHint);
+  const isSpin = spinStated || Boolean(preScan?.hasOpenShellHint) || Boolean(struct?.hasMagneticElements) || Boolean(struct?.isOddElectron);
   const temperatures = preScan?.mdTemperatureKValues?.length
     ? preScan.mdTemperatureKValues
     : (preScan?.temperatureKValues ?? []);
@@ -112,6 +119,16 @@ export function generateInputDeck(
   const dtFs = preScan?.mdTimestepFsValues[0] ?? 1.0;
   const prodNs = preScan?.mdDurationNsValues.length ? Math.max(...preScan.mdDurationNsValues) : 2;
   const pbcCut = preScan?.pbcCutoffAngstromValues[0] ?? 12.5;
+  const minCellL = struct?.cellLengthsA ? Math.min(...struct.cellLengthsA) : null;
+  const micViolated = minCellL !== null && pbcCut >= minCellL / 2;
+  const structCoords = struct?.coordinates?.length ? struct.coordinates : null;
+  const molMultiplicity = struct?.isOddElectron ? 2 : 1;
+  const coordBlock = structCoords
+    ? structCoords
+        .slice(0, 120)
+        .map((c) => `${c.element.padEnd(3, " ")} ${c.x.toFixed(6).padStart(11, " ")} ${c.y.toFixed(6).padStart(11, " ")} ${c.z.toFixed(6).padStart(11, " ")}`)
+        .join("\n") + (structCoords.length > 120 ? `\n# ... (${structCoords.length - 120} more atoms truncated)` : "")
+    : null;
   const solvent = SOLVENTS.find((s) => s.name === preScan?.solvents?.[0]);
   const implicit = preScan?.solvationModels.some((s) => s.name === "SMD")
     ? "SMD"
@@ -127,7 +144,9 @@ export function generateInputDeck(
     ...(preScan?.basisSets.some((b) => /LANL2DZ|SDD/.test(b.name)) && !/LANL2DZ|SDD/.test(basis ?? "")
       ? ["原文对部分元素使用了赝势基组（LANL2DZ/SDD），需改成混合基组输入。"]
       : []),
-    "坐标是 CO₂ 占位示例，0 1 只适合该示例。请按真实体系设置净电荷和自旋多重度。",
+    ...(structCoords
+      ? [`已填入解析结构 ${struct?.formula ?? ""}（${struct?.atomCount ?? structCoords.length} 原子），默认净电荷 0、自旋多重度 ${molMultiplicity}${struct?.isOddElectron ? "（检测到奇数电子）" : ""}。`]
+      : ["坐标是 CO₂ 占位示例，0 1 只适合该示例。请按真实体系设置净电荷和自旋多重度。"]),
     ...(isSpin ? ["文中有开壳层或磁性元素线索，自旋多重度需逐一核对。"] : []),
   ];
 
@@ -197,7 +216,7 @@ LCHARG = .FALSE.
 # Gamma
 # ${kMesh[0]} ${kMesh[1]} ${kMesh[2]}
 # 0 0 0
-#${origin(paperMesh, "")}`;
+#${paperMesh ? origin(paperMesh, "") : cellMesh ? `  derived from structure cell (${struct!.cellLengthsA!.map((v) => v.toFixed(2)).join("x")} A)` : origin(false, "")}`;
     return {
       target,
       label: "VASP (INCAR + KPOINTS)",
@@ -205,7 +224,10 @@ LCHARG = .FALSE.
       language: "ini",
       content,
       notes: [
-        `泛函 ${funcLabel}；ENCUT=${encut} eV（${cutoffFound ? "原文" : "默认值"}）；k 点 ${kMesh.join("×")}（${paperMesh ? "原文" : "默认值"}）。`,
+        `泛函 ${funcLabel}；ENCUT=${encut} eV（${cutoffFound ? "原文" : "默认值"}）；k 点 ${kMesh.join("×")}（${paperMesh ? "原文" : cellMesh ? "由真实晶胞推算" : "默认值"}）。`,
+        ...(cellMesh && paperMesh && cellMesh.join("×") !== paperMesh.join("×")
+          ? [`按结构晶胞推荐 k 点为 ${cellMesh.join("×")}，与论文 ${paperMesh.join("×")} 存在差异，请核对收敛。`]
+          : []),
         ...(info?.vasp ? [] : [func ? unmapped("VASP") : "原文未检出泛函，VASP 会使用 POTCAR 自带的泛函。"]),
         dispKind === "D3?"
           ? dampingNote
@@ -251,6 +273,17 @@ LCHARG = .FALSE.
       ? Math.max(...preScan.densityCutoffRyValues)
       : null;
     const ecutrho = density && density >= ecutRy * 4 ? density : ecutRy * factor;
+    const qeAtoms = structCoords?.slice(0, 120);
+    const qeSpecies = struct?.species.length ? struct.species : null;
+    const qeCellBlock = struct?.latticeVectorsA
+      ? `\nCELL_PARAMETERS angstrom\n${struct.latticeVectorsA.map((v) => `  ${v[0].toFixed(6)}  ${v[1].toFixed(6)}  ${v[2].toFixed(6)}`).join("\n")}`
+      : "";
+    const qeSpeciesBlock = qeSpecies
+      ? `\nATOMIC_SPECIES\n${qeSpecies.map((s) => `  ${s.element.padEnd(3, " ")} 1.0  ${s.element}.UPF  ! TODO: set atomic mass and UPF`).join("\n")}`
+      : "";
+    const qePosBlock = qeAtoms
+      ? `\nATOMIC_POSITIONS angstrom\n${qeAtoms.map((c) => `  ${c.element.padEnd(3, " ")} ${c.x.toFixed(6)}  ${c.y.toFixed(6)}  ${c.z.toFixed(6)}`).join("\n")}`
+      : "";
     const content = `! === Quantum ESPRESSO pw.in Skeleton (CompChem Analyzer) ===
 ! WARNING: Fill ATOMIC_SPECIES pseudo files, CELL_PARAMETERS, and ATOMIC_POSITIONS.
 
@@ -264,8 +297,8 @@ LCHARG = .FALSE.
 /
 &SYSTEM
   ibrav     = 0
-  nat       = 10      ! TODO: replace with actual atom count
-  ntyp      = 2       ! TODO: replace with species count
+  nat       = ${qeAtoms ? qeAtoms.length : "10      ! TODO: replace with actual atom count"}
+  ntyp      = ${qeSpecies ? qeSpecies.length : "2       ! TODO: replace with species count"}
   ecutwfc   = ${ecutRy}  ! ~${Math.round(ecutRy * PHYS_CONST.RYDBERG_TO_EV)} eV, ${cutoffFound ? "from the paper" : "default, not stated in the paper"}
   ecutrho   = ${ecutrho}  ! ${density === ecutrho ? "from the paper" : `${factor}x ecutwfc; check pseudopotential requirements`}
   nspin     = ${isSpin ? "2\n  starting_magnetization(1) = 0.5  ! TODO: at least one species must be nonzero" : 1}
@@ -281,7 +314,7 @@ LCHARG = .FALSE.
 &IONS
 /
 K_POINTS automatic
-  ${kMesh[0]} ${kMesh[1]} ${kMesh[2]} 0 0 0${origin(paperMesh)}`;
+  ${kMesh[0]} ${kMesh[1]} ${kMesh[2]} 0 0 0${paperMesh ? origin(paperMesh) : cellMesh ? "  ! derived from structure cell" : origin(false)}${qeSpeciesBlock}${qeCellBlock}${qePosBlock}`;
     return {
       target,
       label: "Quantum ESPRESSO (pw.in)",
@@ -315,7 +348,7 @@ units           real
 atom_style      full
 boundary        p p p
 
-${special.length ? `# The paper uses ${special.join(", ")}: replace pair_style, pair_modify and kspace_style accordingly.\n` : ""}pair_style      lj/cut/coul/long ${pbcCut.toFixed(1)}${origin(preScan?.pbcCutoffAngstromValues.length, "#")}
+${micViolated ? `# WARNING: r_cut = ${pbcCut} A >= L_min/2 = ${(minCellL! / 2).toFixed(2)} A in supplied structure! Increase box or reduce cutoff.\n` : ""}${special.length ? `# The paper uses ${special.join(", ")}: replace pair_style, pair_modify and kspace_style accordingly.\n` : ""}pair_style      lj/cut/coul/long ${pbcCut.toFixed(1)}${origin(preScan?.pbcCutoffAngstromValues.length, "#")}
 pair_modify     mix arithmetic tail yes
 bond_style      harmonic
 angle_style     harmonic
@@ -355,7 +388,138 @@ run             ${runSteps}`;
         ...(special.length ? [`原文使用 ${special.join("、")}，此处的 lj/cut/coul/long 只是占位，必须替换。`] : []),
         `温度 ${tempK} K${temperatures.length > 1 ? `（原文共出现 ${temperatures.join("、")} K，请确认）` : temperatures.length ? "" : "（默认值）"}。`,
         `步长 ${dtFs} fs，总生产时长 ${prodNs} ns（${runSteps.toLocaleString()} 步），截断 ${pbcCut} Å。`,
+        ...(micViolated ? [`⚠️ 真实结构最小边长 ${minCellL!.toFixed(2)} Å，r_cut = ${pbcCut} Å 违反最小镜像约定！`] : []),
         "运行前务必确认最小模拟盒边长 L > 2 × r_cut，且在 system.data 中核对力场参数与部分电荷。",
+      ],
+    };
+  }
+
+  if (target === "gromacs") {
+    const dtPs = Number((dtFs / 1000).toPrecision(4));
+    const nsteps = Math.max(1, Math.round((prodNs * 1e6) / dtFs));
+    const cutNm = Number((pbcCut / 10).toFixed(3));
+    const hasConstraints = Boolean(preScan?.hasBondConstraints);
+    const npt = preScan?.ensembles[0]?.name === "NPT";
+    const tcoupl = preScan?.thermostats.some((t) => /Nos/i.test(t.name))
+      ? "nose-hoover"
+      : "V-rescale";
+    const pcoupl = preScan?.thermostats.some((t) => /Parrinello/i.test(t.name))
+      ? "Parrinello-Rahman"
+      : "C-rescale";
+    const content = `; === GROMACS md.mdp Skeleton (CompChem Analyzer) ===
+; System: ${system || "edit system"}
+${micViolated ? `; WARNING: r_cut = ${pbcCut} A >= L_min/2 = ${(minCellL! / 2).toFixed(2)} A in supplied structure!\n` : ""}integrator              = md
+dt                      = ${dtPs}      ; ${dtFs} fs${preScan?.mdTimestepFsValues.length ? ", from the paper" : ", default, not stated in the paper"}
+nsteps                  = ${nsteps}    ; ${prodNs} ns total
+nstxout-compressed      = 5000
+nstenergy               = 1000
+
+; Neighbor searching & electrostatics
+cutoff-scheme           = Verlet
+ns_type                 = grid
+pbc                     = xyz
+coulombtype             = PME
+rcoulomb                = ${cutNm}     ; ${pbcCut} A${origin(preScan?.pbcCutoffAngstromValues.length, ";")}
+rvdw                    = ${cutNm}
+DispCorr                = EnerPres
+
+; Temperature & pressure coupling
+tcoupl                  = ${tcoupl}
+tc-grps                 = System
+tau_t                   = 0.5
+ref_t                   = ${tempK}${origin(temperatures.length, ";")}
+pcoupl                  = ${npt ? pcoupl : "no"}
+${npt ? "pcoupltype              = isotropic\ntau_p                   = 2.0\nref_p                   = 1.0\ncompressibility         = 4.5e-5\n" : ""}; Bond constraints
+constraints             = ${hasConstraints || dtFs >= 2 ? "h-bonds" : "none  ; switch to h-bonds if dt >= 2 fs"}
+constraint_algorithm    = lincs`;
+    return {
+      target,
+      label: "GROMACS (md.mdp)",
+      fileName: "md.mdp",
+      language: "ini",
+      content,
+      notes: [
+        `dt = ${dtPs} ps (${dtFs} fs)，nsteps = ${nsteps.toLocaleString()} (${prodNs} ns)，截断 ${cutNm} nm (${pbcCut} Å)。`,
+        `控温 ${tcoupl} (${tempK} K)，系综 ${npt ? `NPT (${pcoupl})` : "NVT"}，约束 ${hasConstraints || dtFs >= 2 ? "h-bonds (LINCS)" : "none"}。`,
+        ...(micViolated ? [`⚠️ 真实结构最小边长 ${minCellL!.toFixed(2)} Å，rcoulomb/rvdw = ${pbcCut} Å 违反最小镜像约定！`] : []),
+      ],
+    };
+  }
+
+  if (target === "cp2k") {
+    const densityRy = preScan?.densityCutoffRyValues?.length
+      ? Math.max(...preScan.densityCutoffRyValues)
+      : 400;
+    const cp2kFunc = info?.name === "PBEsol" ? "PBESOL" : info?.name === "BLYP" ? "BLYP" : "PBE";
+    const cp2kBasis = preScan?.basisSets.find((b) => /MOLOPT/i.test(b.name))?.name ?? "DZVP-MOLOPT-SR-GTH";
+    const abc = struct?.cellLengthsA
+      ? `${struct.cellLengthsA.map((v) => v.toFixed(4)).join(" ")}`
+      : "15.0 15.0 15.0  ! TODO: set cell lengths in Angstrom";
+    const angles = struct?.cellAnglesDeg
+      ? `${struct.cellAnglesDeg.map((v) => v.toFixed(2)).join(" ")}`
+      : "90.0 90.0 90.0";
+    const cp2kCoords = coordBlock
+      ? coordBlock
+      : "      C   0.000000   0.000000   0.000000\n      O   0.000000   0.000000   1.160000";
+    const cp2kKinds = (struct?.species.length ? struct.species : [{ element: "C", count: 1 }, { element: "O", count: 1 }])
+      .map(
+        (s) => `    &KIND ${s.element}\n      BASIS_SET ${cp2kBasis}\n      POTENTIAL GTH-${cp2kFunc}\n    &END KIND`
+      )
+      .join("\n");
+    const d3Block = dispKind.startsWith("D3")
+      ? `\n      &VDW_POTENTIAL\n        POTENTIAL_TYPE PAIR_POTENTIAL\n        &PAIR_POTENTIAL\n          TYPE ${dispKind === "D3(BJ)" ? "DFTD3(BJ)" : "DFTD3"}\n          PARAMETER_FILE_NAME dftd3.dat\n          REFERENCE_FUNCTIONAL ${cp2kFunc}\n        &END PAIR_POTENTIAL\n      &END VDW_POTENTIAL`
+      : "";
+    const content = `! === CP2K Input Skeleton (CompChem Analyzer) ===
+&GLOBAL
+  PROJECT ${system?.replace(/\s+/g, "_").slice(0, 40) || "CompChem_CP2K"}
+  RUN_TYPE ${preScan?.hasAimd ? "MD" : "GEO_OPT"}
+  PRINT_LEVEL LOW
+&END GLOBAL
+
+&FORCE_EVAL
+  METHOD Quickstep
+  &DFT
+    BASIS_SET_FILE_NAME BASIS_MOLOPT
+    POTENTIAL_FILE_NAME GTH_POTENTIALS
+    ${isSpin ? "UKS .TRUE." : "! UKS .FALSE."}
+    &MGRID
+      CUTOFF ${densityRy}${origin(preScan?.densityCutoffRyValues?.length)}
+      REL_CUTOFF 50
+    &END MGRID
+    &SCF
+      EPS_SCF 1.0E-6
+      MAX_SCF 100
+    &END SCF
+    &XC
+      &XC_FUNCTIONAL ${cp2kFunc}
+      &END XC_FUNCTIONAL${d3Block}
+    &END XC
+  &END DFT
+  &SUBSYS
+    &CELL
+      ABC ${abc}
+      ALPHA_BETA_GAMMA ${angles}
+    &END CELL
+    &COORD
+${cp2kCoords}
+    &END COORD
+${cp2kKinds}
+  &END SUBSYS
+&END FORCE_EVAL${
+      preScan?.hasAimd
+        ? `\n\n&MOTION\n  &MD\n    ENSEMBLE ${preScan.ensembles[0]?.name || "NVT"}\n    STEPS ${Math.round((prodNs * 1e6) / dtFs)}\n    TIMESTEP ${dtFs}\n    TEMPERATURE ${tempK}\n  &END MD\n&END MOTION`
+        : ""
+    }`;
+    return {
+      target,
+      label: "CP2K (cp2k.inp)",
+      fileName: "cp2k.inp",
+      language: "ini",
+      content,
+      notes: [
+        `多重网格 CUTOFF = ${densityRy} Ry，泛函 ${cp2kFunc}，基组 ${cp2kBasis}。`,
+        ...(dispKind === "D3?" ? [dampingNote] : []),
+        ...(struct ? [`已嵌入结构 ${struct.formula} 的晶胞参数与坐标。`] : ["请替换 &CELL 与 &COORD 中的占位晶胞和坐标。"]),
       ],
     };
   }
@@ -383,11 +547,8 @@ run             ${runSteps}`;
 
 ${system?.slice(0, 72) || "CompChem Analyzer Gaussian 16 Skeleton"}
 
-0 1  ! Matches the CO2 example only: set charge and multiplicity
-! TODO: Insert XYZ coordinates below
-C   0.000000   0.000000   0.000000
-O   0.000000   0.000000   1.160000
-O   0.000000   0.000000  -1.160000
+${molMultiplicity === 1 ? "0 1" : `0 ${molMultiplicity}`}  ! ${structCoords ? `From ${struct?.formula ?? "structure"} (${struct?.totalElectrons ?? "?"} electrons)` : "Matches the CO2 example only: set charge and multiplicity"}
+${coordBlock ?? "! TODO: Insert XYZ coordinates below\nC   0.000000   0.000000   0.000000\nO   0.000000   0.000000   1.160000\nO   0.000000   0.000000  -1.160000"}
 
 `;
     return {
@@ -428,11 +589,8 @@ O   0.000000   0.000000  -1.160000
 end
 %maxcore 2000
 
-* xyz 0 1
-# TODO: CO2 example, replace it and set charge and multiplicity above
-C   0.000000   0.000000   0.000000
-O   0.000000   0.000000   1.160000
-O   0.000000   0.000000  -1.160000
+* xyz 0 ${molMultiplicity}
+${coordBlock ?? "# TODO: CO2 example, replace it and set charge and multiplicity above\nC   0.000000   0.000000   0.000000\nO   0.000000   0.000000   1.160000\nO   0.000000   0.000000  -1.160000"}
 *`;
   return {
     target: "orca",

@@ -24,7 +24,7 @@ SI = "[Page 7]\nA 4x4x1 k-point mesh and an electronic convergence threshold of 
 
 def test_shared_engine_and_skill_files():
     catalog = cc.list_skills()["skills"]
-    assert len(catalog) == 8
+    assert len(catalog) == 10
     for item in catalog:
         assert "name: " + item["id"] in cc.skill_text(item["id"])
     report = cc.analyze_paper(TEXT, SI)
@@ -74,14 +74,27 @@ def test_comparison():
     )
     assert result["commonMethods"]["software"] == ["VASP"]
     assert {"cutoffEvValues", "kPointMeshes"} <= set(result["differentOrMissing"])
+    assert any(w["category"] == "Cutoff" for w in result["comparabilityWarnings"])
 
 
-@pytest.mark.parametrize("target", ["vasp", "qe", "gaussian", "orca", "lammps"])
+@pytest.mark.parametrize("target", ["vasp", "qe", "lammps", "gromacs", "cp2k", "gaussian", "orca"])
 def test_decks(target):
     output = cc.generate_input(TEXT, target)
     assert output["target"] == target
     assert output["detected"]["cutoffEvValues"] == [520]
     assert output["notes"] and output["content"]
+
+
+def test_artifacts_and_peer_review():
+    parsed = cc.parse_artifact("ENCUT = 400\nGGA = PE\n", "INCAR")
+    assert parsed["format"] == "vasp-incar" and parsed["cutoffEv"] == 400
+    diff = cc.verify_artifacts(TEXT, [{"filename": "INCAR", "content": "ENCUT = 400\nGGA = PE\n"}], SI)
+    assert diff["summary"]["mismatched"] >= 1
+    review = cc.draft_peer_review(TEXT, SI, language="bilingual", venue="nature", artifacts=[{"filename": "INCAR", "content": "ENCUT = 400\n"}])
+    assert review["venue"] == "nature" and "Major Comments" in review["markdown"]
+    poscar = "Slab\n1.0\n8.0 0 0\n0 8.0 0\n0 0 16.0\nCu\n1\nDirect\n0 0 0\n"
+    deck = cc.generate_input("Periodic DFT with VASP PBE.", "vasp", poscar, "POSCAR")
+    assert "20 20 10" in deck["content"]
 
 
 def test_scientific_tools():
@@ -138,3 +151,14 @@ def test_cli(tmp_path):
     assert out.read_text(encoding="utf-8") == report
     got = subprocess.check_output([*argv, "review", "-"], input=TEXT.encode())
     assert json.loads(got)["reviews"][0]["id"] == "compchem-periodic-dft"
+
+    incar = tmp_path / "INCAR"
+    incar.write_text("ENCUT = 400\nGGA = PE\n", encoding="utf-8")
+    art_out = subprocess.check_output([*argv, "check-artifacts", str(paper), str(incar), "--format", "md"])
+    assert "❌ 不一致" in art_out.decode("utf-8")
+    pr_out = subprocess.check_output([*argv, "peer-review", str(paper), "--venue", "acs"])
+    assert "ACS" in pr_out.decode("utf-8")
+    paper2 = tmp_path / "paper2.txt"
+    paper2.write_text(TEXT.replace("520", "650"), encoding="utf-8")
+    batch_out = subprocess.check_output([*argv, "batch", str(paper), str(paper2), "--format", "latex"])
+    assert "\\toprule" in batch_out.decode("utf-8")

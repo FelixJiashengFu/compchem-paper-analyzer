@@ -12,6 +12,7 @@ export const PARAMS_DIRECTION = "__params__";
 export const AUDIT_DIRECTION = "__audit__";
 export const QA_DIRECTION = "__qa__";
 export const META_DIRECTION = "__meta__";
+export const ARTIFACTS_DIRECTION = "__artifacts__";
 
 export const OVERVIEW_LABEL_CN = "总览与批判";
 
@@ -21,6 +22,7 @@ export const RESERVED_DIRECTIONS = new Set<string>([
   AUDIT_DIRECTION,
   QA_DIRECTION,
   META_DIRECTION,
+  ARTIFACTS_DIRECTION,
 ]);
 
 export function isReservedDirection(direction: string): boolean {
@@ -32,7 +34,8 @@ export function isInternalArtifactDirection(direction: string): boolean {
     direction === PARAMS_DIRECTION ||
     direction === AUDIT_DIRECTION ||
     direction === QA_DIRECTION ||
-    direction === META_DIRECTION
+    direction === META_DIRECTION ||
+    direction === ARTIFACTS_DIRECTION
   );
 }
 
@@ -283,8 +286,199 @@ export interface QaMessage {
   role: "user" | "assistant";
   content: string;
   citations?: QaCitation[];
+  grounding?: {
+    verifiedCount: number;
+    totalChecked: number;
+    unverified: Array<{ rawValue: string; unit: string }>;
+  };
   model?: string;
   createdAt: string;
+}
+
+export type ArtifactFormat =
+  | "vasp-poscar"
+  | "vasp-incar"
+  | "vasp-kpoints"
+  | "vasp-outcar"
+  | "cif"
+  | "xyz"
+  | "qe-pw"
+  | "lammps-in"
+  | "gromacs-mdp"
+  | "cp2k-inp"
+  | "gaussian-gjf"
+  | "gaussian-log"
+  | "orca-inp"
+  | "orca-out"
+  | "unknown";
+
+export interface ParsedStructure {
+  formula: string;
+  atomCount: number;
+  species: Array<{ element: string; count: number }>;
+  cellLengthsA?: [number, number, number];
+  cellAnglesDeg?: [number, number, number];
+  latticeVectorsA?: [[number, number, number], [number, number, number], [number, number, number]];
+  volumeA3?: number;
+  spaceGroup?: string;
+  coordinates?: Array<{ element: string; x: number; y: number; z: number }>;
+  coordinatesTruncated?: boolean;
+  suggestedKMesh?: [number, number, number];
+  hasMagneticElements?: boolean;
+  totalElectrons?: number;
+  isOddElectron?: boolean;
+}
+
+export interface ArtifactSelfIssue {
+  severity: "fail" | "warn" | "info";
+  code: string;
+  title: string;
+  detail: string;
+}
+
+export interface ParsedArtifact {
+  filename: string;
+  format: ArtifactFormat;
+  kind: "structure" | "input" | "output" | "unknown";
+  software?: string;
+  softwareVersion?: string;
+  functional?: string;
+  dispersion?: string;
+  basisSet?: string;
+  solvation?: string;
+  solvent?: string;
+  charge?: number;
+  multiplicity?: number;
+  cutoffEv?: number;
+  cutoffRy?: number;
+  densityCutoffRy?: number;
+  kPointMesh?: string;
+  spinPolarized?: boolean;
+  hubbardUValues?: number[];
+  timestepFs?: number;
+  mdSteps?: number;
+  mdDurationNs?: number;
+  temperatureK?: number;
+  ensemble?: string;
+  thermostat?: string;
+  pbcCutoffA?: number;
+  bondConstraints?: string;
+  normalTermination?: boolean;
+  scfConverged?: boolean;
+  imaginaryFreqCount?: number;
+  finalEnergy?: string;
+  structure?: ParsedStructure;
+  issues: ArtifactSelfIssue[];
+  rawSummary: Record<string, string | number | boolean | string[]>;
+}
+
+export type ArtifactDiffStatus =
+  | "match"
+  | "mismatch"
+  | "paper_only"
+  | "artifact_only"
+  | "artifact_issue";
+
+export interface ArtifactDiffItem {
+  field: string;
+  label: string;
+  status: ArtifactDiffStatus;
+  paperValue?: string;
+  artifactValue?: string;
+  artifactFile?: string;
+  detail: string;
+  evidence?: EvidenceRef;
+}
+
+export interface ArtifactDiffReport {
+  artifacts: ParsedArtifact[];
+  items: ArtifactDiffItem[];
+  summary: {
+    matched: number;
+    mismatched: number;
+    paperOnly: number;
+    artifactOnly: number;
+    artifactIssues: number;
+    totalChecks: number;
+  };
+  generatedAt: string;
+}
+
+export type PeerReviewLanguage = "zh" | "en" | "bilingual";
+export type PeerReviewVenue = "general" | "nature" | "acs" | "rsc" | "jcp";
+
+export interface PeerReviewComment {
+  id: string;
+  severity: "major" | "minor";
+  category: string;
+  title: string;
+  titleEn: string;
+  finding: string;
+  findingEn: string;
+  question: string;
+  questionEn: string;
+  evidence?: string;
+  source?: string;
+}
+
+export interface JournalChecklistItem {
+  id: string;
+  label: string;
+  labelEn: string;
+  satisfied: boolean;
+  status: "pass" | "warn" | "fail" | "info";
+  detail: string;
+  evidence?: string;
+  source?: string;
+}
+
+export interface PeerReviewDraft {
+  title: string;
+  venue: PeerReviewVenue;
+  language: PeerReviewLanguage;
+  overallSummary: string;
+  majorComments: PeerReviewComment[];
+  minorComments: PeerReviewComment[];
+  checklist: JournalChecklistItem[];
+  generatedAt: string;
+}
+
+export interface ComparabilityWarning {
+  severity: "high" | "medium";
+  category: string;
+  title: string;
+  detail: string;
+  affectedPapers: string[];
+}
+
+export interface ComparisonMatrixRow {
+  title: string;
+  software: string[];
+  versions: string[];
+  functionals: string[];
+  dispersion: string[];
+  basisOrCutoff: string[];
+  kPoints: string[];
+  forceFields: string[];
+  mlPotentials: string[];
+  solvation: string[];
+  ensembles: string[];
+  thermostats: string[];
+  timestepFs: number[];
+  durationNs: number[];
+  temperatureK: number[];
+  openScienceLinks: string[];
+  auditScore: number | null;
+  auditGrade: string | null;
+}
+
+export interface ComparisonReport {
+  papers: string[];
+  commonMethods: Record<string, string[]>;
+  differentOrMissing: string[];
+  matrix: ComparisonMatrixRow[];
+  comparabilityWarnings: ComparabilityWarning[];
+  markdown: string;
 }
 
 export interface ComparePaperProfile {

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { buildAuditMarkdown } from "../shared/buildReport";
-import { checkRunLengths, checkUnitPairs } from "../shared/consistency";
+import {
+  checkCheOverpotential,
+  checkEyringBarrier,
+  checkGibbsHelmholtz,
+  checkKPointCellConsistency,
+  checkRunLengths,
+  checkUnitPairs,
+  checkWavelengthEnergy,
+} from "../shared/consistency";
 import { isDenied, maskReferences, preparePaper } from "../shared/evidence";
 import { generateInputDeck, type InputDeckTarget } from "../shared/inputTemplates";
 import { describeSettings } from "../shared/settings";
@@ -188,6 +196,56 @@ describe("arithmetic in the text", () => {
     const text = (steps: string) => `Production used ${steps} steps with a time step of 2 fs, corresponding to 100 ns.`;
     expect(checkRunLengths(text("50,000,000"), [2])).toMatchObject([{ ok: true }]);
     expect(checkRunLengths(text("5,000,000"), [2])).toMatchObject([{ ok: false }]);
+  });
+
+  it("checks optical wavelength-energy, Gibbs-Helmholtz, Eyring, k-point-cell, and CHE overpotential", () => {
+    expect(checkWavelengthEnergy("Absorption peak at 450 nm (2.76 eV).")).toMatchObject([{ ok: true }]);
+    expect(checkWavelengthEnergy("Absorption peak at 450 nm (1.80 eV).")).toMatchObject([{ ok: false }]);
+
+    expect(
+      checkGibbsHelmholtz("At 298.15 K, ΔH = -45.2 kJ/mol, ΔS = -40.5 J/(mol·K), giving ΔG = -33.1 kJ/mol.")
+    ).toMatchObject([{ ok: true }]);
+    expect(
+      checkGibbsHelmholtz("At 298.15 K, ΔH = -45.2 kJ/mol, ΔS = -40.5 J/(mol·K), giving ΔG = -57.3 kJ/mol.")
+    ).toMatchObject([{ ok: false, hint: expect.stringContaining("正负号") }]);
+
+    expect(
+      checkEyringBarrier("At 298.15 K, ΔG‡ = 75.0 kJ/mol yields k = 0.45 s⁻¹.")
+    ).toMatchObject([{ ok: true }]);
+    expect(
+      checkEyringBarrier("At 298.15 K, ΔG‡ = 160.0 kJ/mol yields k = 100 s⁻¹.")
+    ).toMatchObject([{ ok: false }]);
+
+    expect(
+      checkKPointCellConsistency("For the 10.0 × 10.0 × 10.0 Å supercell, a 16 × 16 × 16 k-point mesh corresponds to a k-spacing of 0.039 Å⁻¹.")
+    ).toMatchObject([{ ok: true }]);
+    expect(
+      checkKPointCellConsistency("For the 10.0 × 10.0 × 10.0 Å supercell, a 4 × 4 × 4 k-point mesh corresponds to a k-spacing of 0.025 Å⁻¹.")
+    ).toMatchObject([{ ok: true, hint: expect.stringContaining("1/(L·k)") }]);
+
+    expect(
+      checkCheOverpotential("For OER, the limiting potential U_L = 1.65 V corresponds to an overpotential η = 0.42 V.")
+    ).toMatchObject([{ ok: true }]);
+    expect(
+      checkCheOverpotential("For ORR, the limiting potential U_L = 0.78 V corresponds to an overpotential η = 0.78 V.")
+    ).toMatchObject([{ ok: false }]);
+  });
+
+  it("handles benchmark fixes cleanly (concessive software, microsolvation, multi-stage AIMD, co-occurring D3)", () => {
+    const concessive =
+      "Methods\nAlthough RASPA is popular, this study adopted LAMMPS for GCMC. Results were benchmarked against RASPA simulations.";
+    expect(scan(concessive).software.map((s) => s.name)).toEqual(["LAMMPS"]);
+
+    const micro = "Methods\nORCA used SMD with a mixed explicit/continuum approach and a few explicit water molecules.";
+    expect(scan(micro).solvationModels.map((s) => s.name)).toEqual(["SMD"]);
+
+    const aimd = "Methods\nAIMD simulations were first equilibrated for 9 ps in NPT, followed by 10 ps in NVT.";
+    expect(scan(aimd).mdEquilibrationNsValues).toEqual([0.009]);
+    expect(scan(aimd).mdDurationNsValues).toEqual([0.01]);
+
+    const d3Both =
+      "Methods\nGaussian 16 used M06-L/def2-TZVP with DFT-D3, while MOF frames came from PBE-D3(BJ) in VASP.";
+    expect(scan(d3Both).dispersion.map((d) => d.name).sort()).toEqual(["D3 (unspecified)", "D3(BJ)"]);
   });
 });
 

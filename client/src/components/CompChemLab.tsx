@@ -10,9 +10,10 @@ import {
   suggestKPointMesh,
   type EnergyUnit,
 } from "@shared/compchemCalc";
-import type { CompChemPreScan, StructuredParams } from "@shared/compchemTypes";
+import type { CompChemPreScan, ParsedArtifact, StructuredParams } from "@shared/compchemTypes";
+import { parseArtifact } from "@shared/artifactParser";
 import { generateInputDeck, type InputDeckTarget } from "@shared/inputTemplates";
-import { Calculator, CheckCircle, AlertTriangle, Grid3X3, Timer, Zap, Terminal, Copy, Check, Download } from "lucide-react";
+import { Calculator, CheckCircle, AlertTriangle, Grid3X3, Timer, Zap, Terminal, Copy, Check, Download, Upload, X } from "lucide-react";
 
 function mapRawUnit(unit?: string): EnergyUnit {
   const u = (unit ?? "").toLowerCase().replace(/\s+/g, "");
@@ -30,12 +31,16 @@ function mapRawUnit(unit?: string): EnergyUnit {
 export function CompChemLab({
   preScan,
   params,
+  structureArtifact,
 }: {
   preScan?: CompChemPreScan;
   params?: StructuredParams | null;
+  structureArtifact?: ParsedArtifact | null;
 }) {
   const [deckTarget, setDeckTarget] = useState<InputDeckTarget>("vasp");
   const [deckCopied, setDeckCopied] = useState(false);
+  const [localStructure, setLocalStructure] = useState<ParsedArtifact | null>(null);
+  const activeStructure = localStructure ?? structureArtifact ?? null;
 
   // Energy converter (match both detected value AND its unit!)
   const energyHint = preScan?.numericHints.find((h) => h.category === "energy");
@@ -83,9 +88,16 @@ export function CompChemLab({
     [latA, latB, latC, targetDk]
   );
   const deck = useMemo(
-    () => generateInputDeck(deckTarget, preScan, params),
-    [deckTarget, preScan, params]
+    () => generateInputDeck(deckTarget, preScan, params, activeStructure),
+    [deckTarget, preScan, params, activeStructure]
   );
+
+  const handleStructureFile = async (file?: File) => {
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseArtifact(text, file.name);
+    if (parsed.structure) setLocalStructure(parsed);
+  };
 
   const copyDeck = async () => {
     try {
@@ -317,9 +329,20 @@ export function CompChemLab({
       <div className="rounded-xl border border-accent/30 bg-background/35 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground flex items-center gap-2">
-            <Terminal className="w-3.5 h-3.5 text-accent" /> 复现输入卡骨架生成器
+            <Terminal className="w-3.5 h-3.5 text-accent" /> 复现输入卡骨架生成器（7 程序）
           </h4>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border/50 text-[11px] text-muted-foreground hover:text-foreground hover:border-accent/40 cursor-pointer">
+              <input
+                type="file"
+                className="hidden"
+                onChange={(e) => {
+                  void handleStructureFile(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+              <Upload className="w-3 h-3" /> 载入 POSCAR/CIF/XYZ
+            </label>
             <button
               type="button"
               onClick={copyDeck}
@@ -337,12 +360,27 @@ export function CompChemLab({
             </button>
           </div>
         </div>
+        {activeStructure?.structure && (
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-[11px] text-accent">
+            <span>
+              已结合真实结构：{activeStructure.filename}（{activeStructure.structure.formula} · {activeStructure.structure.atomCount} 原子
+              {activeStructure.structure.cellLengthsA ? ` · ${activeStructure.structure.cellLengthsA.map((x) => x.toFixed(2)).join("×")} Å` : ""}）
+            </span>
+            {localStructure && (
+              <button type="button" onClick={() => setLocalStructure(null)} className="hover:text-foreground">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap gap-1.5 mb-3">
           {(
             [
               ["vasp", "VASP"],
               ["qe", "Quantum ESPRESSO"],
               ["lammps", "LAMMPS"],
+              ["gromacs", "GROMACS"],
+              ["cp2k", "CP2K"],
               ["gaussian", "Gaussian 16"],
               ["orca", "ORCA 6"],
             ] as Array<[InputDeckTarget, string]>

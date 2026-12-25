@@ -3,7 +3,13 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
-from compchem_paper_analyzer.documents import MAX_BYTES, MAX_CHARS, MAX_XML_BYTES, read_document
+from compchem_paper_analyzer.documents import (
+    MAX_BYTES,
+    MAX_CHARS,
+    MAX_XML_BYTES,
+    read_artifact_document,
+    read_document,
+)
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
@@ -158,3 +164,19 @@ def test_pdf_empty_or_invalid(tmp_path: Path):
     paper.write_bytes(b"invalid")
     with pytest.raises(ValueError, match="Invalid PDF"):
         read_document(paper)
+
+
+def test_read_artifact_document_and_security(tmp_path: Path):
+    root = tmp_path / "work"
+    root.mkdir()
+    incar = root / "INCAR"
+    incar.write_text("ENCUT = 520\n", encoding="utf-8")
+    assert read_artifact_document("INCAR", root=root) == "ENCUT = 520"
+    (root / "bad.exe").write_text("bad", encoding="utf-8")
+    with pytest.raises(ValueError, match="Unsupported computational file"):
+        read_artifact_document("bad.exe", root=root)
+    with pytest.raises(ValueError, match="inside"):
+        read_artifact_document("../outside.xyz", root=root)
+    (root / "nullbyte.log").write_bytes(b"abc\x00def")
+    with pytest.raises(ValueError, match="NUL"):
+        read_artifact_document("nullbyte.log", root=root)

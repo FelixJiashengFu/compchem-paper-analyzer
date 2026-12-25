@@ -10,6 +10,8 @@ import argparse
 import json
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -49,11 +51,22 @@ def article(pmcid: str, cache: Path) -> str:
     path = cache / f"{pmcid}.txt"
     if path.exists():
         return path.read_text(encoding="utf-8")
-    request = urllib.request.Request(
-        URL.format(pmcid), headers={"User-Agent": "text-extraction-benchmark/1.0"}
-    )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        root = ET.fromstring(response.read())
+    last_exc: Exception | None = None
+    xml_bytes: bytes | None = None
+    for attempt in range(4):
+        try:
+            request = urllib.request.Request(
+                URL.format(pmcid), headers={"User-Agent": "text-extraction-benchmark/1.0"}
+            )
+            with urllib.request.urlopen(request, timeout=30) as response:
+                xml_bytes = response.read()
+            break
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_exc = exc
+            time.sleep(1.5 * (attempt + 1))
+    if xml_bytes is None:
+        raise RuntimeError(f"Failed to download {pmcid} from Europe PMC: {last_exc}") from last_exc
+    root = ET.fromstring(xml_bytes)
     title = root.find(".//article-title")
     out = [_text(title) if title is not None else "", "", "Abstract"]
     abstract = root.find(".//abstract")
@@ -80,35 +93,76 @@ def _same(a, b) -> bool:
     return a == b
 
 
+def _rate(num: int, den: int) -> str:
+    return f"{num / den:.1%}" if den else "n/a"
+
+
+def _f1(prec: float, rec: float) -> str:
+    return f"{2 * prec * rec / (prec + rec):.1%}" if (prec + rec) else "n/a"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cache", type=Path, default=HERE / ".cache")
     cache = parser.parse_args().cache
     cache.mkdir(parents=True, exist_ok=True)
     papers = json.loads((HERE / "papers.json").read_text(encoding="utf-8"))
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(3) as pool:
         texts = dict(zip(papers, pool.map(lambda p: article(p, cache), papers)))
 
     totals: Counter = Counter()
+    field_totals: Counter = Counter()
+    consistency_counts: Counter = Counter()
+    consistency_hits: list[str] = []
+
     for pmcid, paper in papers.items():
-        scan = analyze_paper(texts[pmcid])["preScan"]
+        result = analyze_paper(texts[pmcid])
+        scan = result["preScan"]
         for key, expected in paper["expected"].items():
             found = _found(scan, key)
             missed = [e for e in expected if not any(_same(f, e) for f in found)]
             extra = [f for f in found if not any(_same(f, e) for e in expected)]
+            ok = len(expected) - len(missed)
             for name in (paper["set"], "all"):
-                totals[name, "correct"] += len(expected) - len(missed)
+                totals[name, "correct"] += ok
                 totals[name, "missed"] += len(missed)
                 totals[name, "extra"] += len(extra)
+            field_totals[key, "correct"] += ok
+            field_totals[key, "missed"] += len(missed)
+            field_totals[key, "extra"] += len(extra)
             if missed or extra:
-                print(f"{pmcid} {key}: missed {missed}, extra {extra}")
-    print()
-    for name in ("A", "B", "all"):
+                print(f"[{paper['set']}] {pmcid} {key}: missed {missed}, extra {extra}")
+
+        for chk in result.get("audit", {}).get("checks", []):
+            cid = chk.get("id", "")
+            if cid.startswith("consistency-"):
+                status = chk.get("status", "unknown")
+                consistency_counts[status] += 1
+                if status != "pass":
+                    consistency_hits.append(f"{pmcid} ({paper['set']}): {cid} [{status}] — {chk.get('detail', '')}")
+
+    print("\n=== Set Summary ===")
+    for name in ("A", "B", "C", "all"):
         ok, extra, missed = (totals[name, k] for k in ("correct", "extra", "missed"))
+        if ok + extra + missed == 0:
+            continue
+        p = ok / (ok + extra) if (ok + extra) else 0.0
+        r = ok / (ok + missed) if (ok + missed) else 0.0
         print(
-            f"set {name}: precision {ok / (ok + extra):.1%}, recall {ok / (ok + missed):.1%} "
-            f"({ok} correct, {extra} extra, {missed} missed)"
+            f"set {name}: precision {_rate(ok, ok + extra)}, recall {_rate(ok, ok + missed)}, "
+            f"F1 {_f1(p, r)} ({ok} correct, {extra} extra, {missed} missed)"
         )
+
+    print("\n=== Per-Field Summary ===")
+    fields = sorted({k for k, _ in field_totals})
+    for key in fields:
+        ok, extra, missed = (field_totals[key, s] for s in ("correct", "extra", "missed"))
+        print(f"  {key:26s}: prec {_rate(ok, ok + extra):>6s}, rec {_rate(ok, ok + missed):>6s} ({ok} ok, {extra} extra, {missed} missed)")
+
+    print("\n=== Consistency Checks Summary ===")
+    print(dict(consistency_counts))
+    for hit in consistency_hits:
+        print(f"  {hit}")
     return 0
 
 

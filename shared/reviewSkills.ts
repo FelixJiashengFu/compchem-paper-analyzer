@@ -396,6 +396,94 @@ const rules: Rule[] = [
       ),
     ],
   },
+  {
+    id: "compchem-electrocatalysis",
+    title: "电催化与界面电化学",
+    titleEn: "Electrocatalysis & electrochemical interfaces",
+    detect:
+      /\b(?:electrocataly\w*|computational\s+hydrogen\s+electrode|\bCHE\b\s+model|overpotential|limiting\s+potential|constant[ -]potential|grand[ -]canonical\s+DFT|\bGC-DFT\b|\bHER\b|\bOER\b|\bORR\b|\bCO2RR\b|\bNRR\b|VASPsol|SJM\b)\b|电催化|计算氢电极|过电位|极限电位|恒电势/i,
+    checks: [
+      check(
+        "电位模型",
+        "Potential model",
+        "采用计算氢电极（CHE）恒电荷模型还是恒电势/巨正则 DFT（GC-DFT）？是否考虑了电荷随反应坐标的变化？",
+        "Was the Computational Hydrogen Electrode (CHE) or constant-potential / grand-canonical DFT used? Are surface-charge changes along PCET steps captured?",
+        /\b(?:computational\s+hydrogen\s+electrode|\bCHE\b|constant[ -]potential|grand[ -]canonical|GC-DFT|NELECT|SJM|applied\s+potential|limiting\s+potential)\b|计算氢电极|恒电势|巨正则|极限电位|外加电势/i
+      ),
+      check(
+        "双电层与溶剂化",
+        "Interface solvation & EDL",
+        "电极–电解液界面采用隐式溶剂（如 VASPsol/SCCS）、显式水层还是混合模型？双电层离子和介电常数如何设定？",
+        "How was the electrode–electrolyte interface treated (implicit VASPsol/SCCS, explicit water/ions, or hybrid)? What dielectric and ionic parameters were used?",
+        /\b(?:VASPsol|SCCS|electric\s+double\s+layer|\bEDL\b|explicit\s+water|water\s+bilayer|implicit\s+solv\w*|Debye\s+length|dielectric)\b|双电层|显式水|隐式溶剂|介电常数/i
+      ),
+      check(
+        "偶极校正与电势标定",
+        "Dipole & potential calibration",
+        "非对称板层是否施加偶极校正？绝对真空能级如何标定到 SHE 或 RHE？",
+        "Was dipole correction applied to asymmetric slabs? How was the work function calibrated to SHE or RHE?",
+        /\b(?:dipole\s+correction|IDIPOL|LDIPOL|work\s+function|potential\s+of\s+zero\s+charge|\bPZC\b|\bSHE\b|\bRHE\b|vacuum\s+level)\b|偶极校正|功函数|零电荷电位|标准氢电极/i
+      ),
+      check(
+        "热校正与气相参考",
+        "Free-energy & gas references",
+        "各吸附中间体是否包含 ZPE 与熵校正？对 O2、CO2 等 GGA 气相误差如何修正？",
+        "Were ZPE and entropy corrections computed per intermediate? How were DFT gas-phase reference errors (e.g., O2, CO2, H2O) corrected?",
+        /\b(?:zero[ -]point|ZPE|entropy|TΔS|free[ -]energy\s+diagram|O2\s+(?:reference|overbinding|triplet)|CO2\s+correction|4\.92\s*eV)\b|零点能|熵校正|自由能台阶|气相修正/i
+      ),
+      check(
+        "动力学能垒与覆盖度",
+        "PCET kinetics & coverage",
+        "热力学过电位是否混同于实验起始电位？表面吸附覆盖度与质子耦合电子转移（PCET）能垒是否评估？",
+        "Are thermodynamic limiting potentials distinguished from kinetic PCET barriers? Were surface coverage and lateral adsorbate interactions tested?",
+        /\b(?:surface\s+coverage|adsorbate\s+coverage|\bPCET\b|proton[ -]coupled|kinetic\s+barrier|Tafel\s+slope|onset\s+potential|microkinetic)\b|覆盖度|质子耦合电子转移|动力学能垒|塔菲尔|起始电位/i
+      ),
+    ],
+  },
+  {
+    id: "compchem-qmmm",
+    title: "QM/MM 与生物大分子结合",
+    titleEn: "QM/MM & biomolecular binding",
+    detect:
+      /\b(?:QM\/MM|ONIOM|quantum\s+mechanics\s*\/\s*molecular\s+mechanics|electrostatic\s+embedding|mechanical\s+embedding|MM-?PBSA|MM-?GBSA|alchemical\s+free\s+energy|link\s+atoms?)\b|量子力学\s*\/\s*分子力学|静电嵌入|结合自由能/i,
+    checks: [
+      check(
+        "分区与边界嵌入",
+        "Partition & embedding",
+        "QM 区域大小是否做过收敛检验？共价边界（连接原子/LSCF）和嵌入方式（静电 vs 机械嵌入）如何处理？",
+        "Was QM region size convergence tested? How were covalent boundaries (link atoms) and embedding (electrostatic vs mechanical) handled?",
+        /\b(?:QM\s+region|QM\s+zone|link\s+atoms?|electrostatic\s+embedding|mechanical\s+embedding|charge\s+shift|ONIOM|QM\/MM\s+boundary)\b|QM\s*区|连接原子|静电嵌入|机械嵌入|边界/i
+      ),
+      check(
+        "质子化与体系准备",
+        "Protonation & setup",
+        "晶体结构缺失片段如何补全？关键残基与配体的质子化/互变异构状态（如 His δ/ε）是否在目标 pH 下校验？",
+        "How were missing residues modeled? Were protonation/tautomer states (e.g., His δ/ε, catalytic residues) assigned at the target pH?",
+        /\b(?:protonation\s+state|PROPKA|pKa|tautomer|histidine|HID|HIE|HIP|missing\s+loops?|pH\s*=?\s*\d|crystallographic\s+water)\b|质子化|互变异构|组氨酸|结晶水/i
+      ),
+      check(
+        "结合自由能方案",
+        "Free-energy protocol",
+        "采用炼金术微扰（FEP/TI）还是端点近似（MM-PBSA/GBSA）？若用端点法，溶质介电常数与构象熵是否处理？",
+        "Was rigorous alchemical FEP/TI or an endpoint approximation (MM-PBSA/GBSA) used? If endpoint, how were solute dielectric and entropy handled?",
+        /\b(?:MM-?PBSA|MM-?GBSA|FEP|free[ -]energy\s+perturbation|thermodynamic\s+integration|alchemical|solute\s+dielectric|normal[ -]mode\s+entropy|MBAR|TI\b)\b|结合自由能|热力学积分|微扰|介电常数|构象熵/i
+      ),
+      check(
+        "采样广度与重复",
+        "Sampling & snapshots",
+        "结论基于单一极小化结构，还是来自多条独立轨迹或充足的 QM/MM MD 采样快照？",
+        "Are energies from a single minimized geometry or averaged over multiple independent MD snapshots / QM/MM MD trajectories?",
+        /\b(?:snapshots?|independent\s+(?:replicas?|runs?|trajectories)|QM\/MM\s+MD|umbrella\s+sampling|multiple\s+starting\s+structures|block\s+averag)\b|快照|独立轨迹|采样构象|重复模拟/i
+      ),
+      check(
+        "参数化与分散/BSSE",
+        "Parameterization & dispersion",
+        "配体电荷与力场（RESP/AM1-BCC、GAFF/CGenFF）及 QM 层的色散修正、基组重叠误差（BSSE）是否交代？",
+        "How were ligand charges/parameters (RESP/AM1-BCC, GAFF/CGenFF) assigned, and were QM dispersion and BSSE addressed?",
+        /\b(?:RESP|AM1-?BCC|GAFF2?|CGenFF|dispersion|D3(?:\(BJ\))?|BSSE|counterpoise|charge\s+fitting)\b|部分电荷|力场参数|色散|基组重叠误差/i
+      ),
+    ],
+  },
 ];
 
 export const skillCatalog: SkillInfo[] = rules.map(

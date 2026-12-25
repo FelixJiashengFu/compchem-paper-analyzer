@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, api
-from .documents import MAX_CHARS, read_document
+from .documents import MAX_CHARS, read_artifact_document, read_document
 
 
 def _read(path: str) -> str:
@@ -60,6 +60,19 @@ def markdown(report: dict) -> str:
     return "\n".join(lines).strip()
 
 
+def _expand_batch_paths(raw_paths: list[str]) -> list[Path]:
+    files: list[Path] = []
+    for raw in raw_paths:
+        p = Path(raw)
+        if p.is_dir():
+            for child in sorted(p.iterdir()):
+                if child.is_file() and child.suffix.lower() in {".pdf", ".docx", ".md", ".txt"}:
+                    files.append(child)
+        else:
+            files.append(p)
+    return files
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="compchem-paper", description="Offline computational chemistry paper review"
@@ -69,8 +82,34 @@ def _parser() -> argparse.ArgumentParser:
     skills = commands.add_parser("skills", help="List IDs or print one portable SKILL.md")
     skills.add_argument("id", nargs="?")
     commands.add_parser("mcp", help="Start MCP over stdio")
-    compare = commands.add_parser("compare", help="Compare two to six documents")
+
+    compare = commands.add_parser("compare", help="Compare two to twenty documents")
     compare.add_argument("papers", nargs="+")
+    compare.add_argument("--format", choices=("json", "md", "csv", "latex"), default="json")
+
+    batch = commands.add_parser("batch", help="Batch-analyze and compare papers or folders")
+    batch.add_argument("paths", nargs="+", help="2-20 files or directories of .pdf/.docx/.md/.txt")
+    batch.add_argument("--format", choices=("md", "csv", "latex", "json"), default="md")
+
+    check_art = commands.add_parser(
+        "check-artifacts", help="Cross-check paper claims against real computational input/output/structure files"
+    )
+    check_art.add_argument("paper", help="PDF, DOCX, MD, TXT, or - for UTF-8 stdin")
+    check_art.add_argument("artifacts", nargs="+", help="Computational files (INCAR, POSCAR, CIF, XYZ, pw.in, .mdp, .inp, .log, .out)")
+    check_art.add_argument("--si", help="Optional supporting document")
+    check_art.add_argument("--format", choices=("json", "md"), default="json")
+
+    pr = commands.add_parser(
+        "peer-review", help="Generate bilingual Major/Minor peer-review comments and a journal checklist"
+    )
+    pr.add_argument("paper", help="PDF, DOCX, MD, TXT, or - for UTF-8 stdin")
+    pr.add_argument("--si", help="Optional supporting document")
+    pr.add_argument("--artifact", action="append", dest="artifacts", help="Optional computational file (repeatable)")
+    pr.add_argument("--skill", action="append", help="Repeat to specify review IDs")
+    pr.add_argument("--lang", choices=("zh", "en", "bilingual"), default="bilingual")
+    pr.add_argument("--venue", choices=("general", "nature", "acs", "rsc", "jcp"), default="general")
+    pr.add_argument("--format", choices=("md", "json"), default="md")
+
     for name, help_text in [
         ("analyze", "Audit a document and review its methods"),
         ("review", "Find method-specific evidence and questions"),
@@ -91,7 +130,12 @@ def _parser() -> argparse.ArgumentParser:
         if name == "verify":
             cmd.add_argument("claims")
         if name == "deck":
-            cmd.add_argument("target", choices=("vasp", "qe", "lammps", "gaussian", "orca"))
+            cmd.add_argument(
+                "target",
+                choices=("vasp", "qe", "lammps", "gromacs", "cp2k", "gaussian", "orca"),
+            )
+            cmd.add_argument("--structure", help="Optional POSCAR/CIF/XYZ structure file")
+
     for name, cmd in commands.choices.items():
         if name != "mcp":
             cmd.add_argument(
@@ -100,17 +144,58 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _format_compare(result: dict, fmt: str) -> str | dict:
+    if fmt == "json":
+        return result
+    if fmt == "md":
+        return result["markdown"]
+    if fmt == "csv":
+        return result["csv"]
+    return result["latex"]
+
+
 def _dispatch(args) -> str | dict:
     if args.action == "skills":
         return api.skill_text(args.id) if args.id else api.list_skills()
     if args.action == "compare":
-        if not 2 <= len(args.papers) <= 6:
-            raise ValueError("Supply 2–6 documents.")
-        return api.compare_papers(
+        if not 2 <= len(args.papers) <= 20:
+            raise ValueError("Supply 2–20 documents.")
+        res = api.compare_papers(
             [api.Paper(title=Path(p).name, text=_read(p)) for p in args.papers]
         )
+        return _format_compare(res, args.format)
+    if args.action == "batch":
+        files = _expand_batch_paths(args.paths)
+        if not 2 <= len(files) <= 20:
+            raise ValueError("Batch mode requires 2–20 documents.")
+        res = api.compare_papers(
+            [api.Paper(title=p.name, text=read_document(p)) for p in files]
+        )
+        return _format_compare(res, args.format)
     text = _read(args.paper)
     si = read_document(args.si) if getattr(args, "si", None) else ""
+    if args.action == "check-artifacts":
+        loaded = [
+            api.ArtifactInput(filename=Path(p).name, content=read_artifact_document(p))
+            for p in args.artifacts
+        ]
+        res = api.verify_artifacts(text, loaded, si)
+        return res["markdown"] if args.format == "md" else res
+    if args.action == "peer-review":
+        loaded = [
+            api.ArtifactInput(filename=Path(p).name, content=read_artifact_document(p))
+            for p in (args.artifacts or [])
+        ]
+        res = api.draft_peer_review(
+            text,
+            si,
+            args.skill,
+            args.lang,
+            args.venue,
+            loaded or None,
+            Path(args.paper).name if args.paper != "-" else "Manuscript",
+        )
+        return res["markdown"] if args.format == "md" else res
     if args.action == "analyze":
         report = api.analyze_paper(text, si, args.skill)
         return markdown(report) if args.format == "md" else report
@@ -124,7 +209,9 @@ def _dispatch(args) -> str | dict:
         if len(raw) > 65536:
             raise ValueError("Claims JSON exceeds 65536 characters.")
         return api.verify_numbers(text, json.loads(raw))
-    return api.generate_input(text, args.target)
+    structure_text = read_artifact_document(args.structure) if args.structure else ""
+    structure_name = Path(args.structure).name if args.structure else "structure.xyz"
+    return api.generate_input(text, args.target, structure_text, structure_name)
 
 
 def main() -> int:

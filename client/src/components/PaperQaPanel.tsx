@@ -13,6 +13,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ShieldCheck,
 } from "lucide-react";
 
 const QUICK_PROMPTS = [
@@ -25,6 +26,7 @@ const QUICK_PROMPTS = [
 
 function QaBubble({ msg }: { msg: QaMessage }) {
   const [showCitations, setShowCitations] = useState(false);
+  const [showUnverified, setShowUnverified] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const isUser = msg.role === "user";
@@ -63,6 +65,18 @@ function QaBubble({ msg }: { msg: QaMessage }) {
                 {copied ? <Check className="w-3 h-3 text-green-400" /> : <Copy className="w-3 h-3" />}
                 {copied ? "已复制" : "复制回答"}
               </button>
+              {msg.grounding && msg.grounding.totalChecked > 0 && (
+                <button
+                  type="button"
+                  onClick={() => msg.grounding!.unverified.length && setShowUnverified((v) => !v)}
+                  className={`inline-flex items-center gap-1 ${
+                    msg.grounding.unverified.length === 0 ? "text-green-400" : "text-amber-300 hover:underline"
+                  }`}
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  数值核验 {msg.grounding.verifiedCount}/{msg.grounding.totalChecked}
+                </button>
+              )}
               {msg.citations && msg.citations.length > 0 && (
                 <button
                   type="button"
@@ -75,6 +89,14 @@ function QaBubble({ msg }: { msg: QaMessage }) {
                 </button>
               )}
             </div>
+            {showUnverified && msg.grounding && msg.grounding.unverified.length > 0 && (
+              <div className="mt-2 rounded-lg bg-amber-500/10 border border-amber-500/30 p-2 text-[11px] text-amber-200">
+                以下回答中的数字未在原文直接精确匹配（可能经单位换算或需核对上下文）：
+                <span className="font-mono ml-1">
+                  {msg.grounding.unverified.map((u) => `${u.rawValue} ${u.unit}`.trim()).join(" · ")}
+                </span>
+              </div>
+            )}
             {showCitations && msg.citations && (
               <div className="mt-2.5 space-y-2">
                 {msg.citations.map((c, i) => (

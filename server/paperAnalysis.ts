@@ -26,7 +26,13 @@ import {
 } from "./paperText";
 import { scanCompChemPaper, verifyNumericGrounding } from "./compchemExtractor";
 import { runCompChemAudit } from "./compchemAudit";
+import { parseArtifact } from "../shared/artifactParser";
+import { comparePaperWithArtifacts } from "../shared/artifactDiff";
+import { generatePeerReview, renderPeerReviewMarkdown } from "../shared/peerReview";
+import { reviewSkills } from "../shared/reviewSkills";
+import { describeSettings } from "../shared/settings";
 import {
+  ARTIFACTS_DIRECTION,
   AUDIT_DIRECTION,
   META_DIRECTION,
   OVERVIEW_DIRECTION,
@@ -35,15 +41,84 @@ import {
   QA_DIRECTION,
   isInternalArtifactDirection,
   safeJsonParse,
+  type ArtifactDiffReport,
   type AuditReport,
   type ComparePaperProfile,
   type CompChemPreScan,
   type PaperMeta,
+  type PeerReviewDraft,
+  type PeerReviewLanguage,
+  type PeerReviewVenue,
   type QaMessage,
+  type QuantitativeResult,
   type StructuredParams,
 } from "../shared/compchemTypes";
 
-export { OVERVIEW_DIRECTION, OVERVIEW_LABEL_CN, PARAMS_DIRECTION, AUDIT_DIRECTION, QA_DIRECTION, META_DIRECTION };
+export { OVERVIEW_DIRECTION, OVERVIEW_LABEL_CN, PARAMS_DIRECTION, AUDIT_DIRECTION, QA_DIRECTION, META_DIRECTION, ARTIFACTS_DIRECTION };
+
+/**
+ * Format deterministic settings, audit warnings/failures, and physics consistency flags
+ * into a compact digest injected into LLM deep-reading & Q&A prompts.
+ */
+export function formatAuditDigestForLlm(
+  preScan?: CompChemPreScan | null,
+  audit?: AuditReport | null
+): string {
+  const lines: string[] = [];
+  if (preScan) {
+    const settings = describeSettings(preScan).slice(0, 14);
+    if (settings.length) {
+      lines.push("【已核对的计算设置与原文出处】");
+      for (const s of settings) {
+        lines.push(`- ${s.label}: ${s.values.join("、")}${s.evidence?.source ? ` (${s.evidence.source})` : ""}`);
+      }
+    }
+  }
+  if (audit) {
+    lines.push(`【确定性规范与一致性审计】总分 ${audit.overallScore}/100（等级 ${audit.grade}）`);
+    const flagged = audit.checks.filter((c) => c.status === "fail" || c.status === "warn");
+    if (flagged.length) {
+      lines.push("需重点核查项：");
+      for (const c of flagged.slice(0, 12)) {
+        lines.push(
+          `- [${c.status.toUpperCase()}] ${c.title}: ${c.detail}${c.evidenceSource ? ` (${c.evidenceSource})` : ""}`
+        );
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Extract numeric-with-unit claims from an LLM Q&A Markdown reply (ignoring code fences)
+ * and verify them verbatim against the source paper + SI text.
+ */
+export function verifyQaReplyGrounding(paperText: string, replyText: string): NonNullable<QaMessage["grounding"]> {
+  const prose = replyText.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ");
+  const re = /(?<![\w.+−-])([+−-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+−-]?\d+)?)\s*(eV|meV|kcal\/mol|kJ\/mol|Hartree|Ry|fs|ps|ns|µs|us|K|Å|nm|cm-1|cm⁻¹|mmol\/g)\b/gi;
+  const candidates: QuantitativeResult[] = [];
+  const seen = new Set<string>();
+  for (const m of Array.from(prose.matchAll(re))) {
+    const raw = m[1].replace(/−/g, "-");
+    const unit = m[2];
+    const key = `${raw}|${unit.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push({ metric: `${raw} ${unit}`, value: raw, unit });
+    if (candidates.length >= 25) break;
+  }
+  if (!candidates.length) {
+    return { verifiedCount: 0, totalChecked: 0, unverified: [] };
+  }
+  const check = verifyNumericGrounding(paperText, candidates);
+  return {
+    verifiedCount: check.verifiedCount,
+    totalChecked: check.totalChecked,
+    unverified: check.items
+      .filter((i) => !i.verified)
+      .map((i) => ({ rawValue: i.rawValue, unit: i.unit ?? "" })),
+  };
+}
 
 export interface PaperIdentification {
   title: string;
@@ -448,7 +523,8 @@ export async function analyzeDirection(
   briefDescription: string,
   cfg?: LlmConfig,
   preScan?: CompChemPreScan,
-  tracker?: UsageTracker
+  tracker?: UsageTracker,
+  audit?: AuditReport | null
 ): Promise<string> {
   const budget = resolveContextBudget(cfg);
   const focusTerms = [
@@ -460,6 +536,7 @@ export async function analyzeDirection(
     ...(preScan?.forceFields.slice(0, 4).map((s) => s.name) ?? []),
   ];
   const excerpt = buildPaperExcerpt(paperText, budget, focusTerms);
+  const digest = formatAuditDigestForLlm(preScan, audit);
 
   const response = await invokeWithConfig(
     {
@@ -474,14 +551,14 @@ export async function analyzeDirection(
 1. **核心概念与理论背景**：清晰讲解原理、科学意义与在本文证据链中的角色
 2. **论文中的具体应用与计算设置**：用一张 **Markdown 参数表格** 总结关键设置（软件版本/泛函/色散/基组或截断能/k点/力场/系综/步长/时长/收敛阈值等），引用原文具体数值（如有 \`[Page N]\` 或 SI 标记请注明出处）
 3. **关键公式与算法推导**：核心公式 + 符号定义 + 物理直觉（必要时做量级/单位换算核对）
-4. **方法论批判与边界条件**：优势、局限、假设可能失效的条件（如纯 GGA 带隙误差、无缺陷理想晶胞、干态条件、固定电荷忽略极化、短采样时间、最小镜像约定 $r_{\\text{cut}} < L/2$ 等）；主动检查摘要与正文之间是否存在数值矛盾
+4. **方法论批判与边界条件**：优势、局限、假设可能失效的条件（如纯 GGA 带隙误差、无缺陷理想晶胞、干态条件、固定电荷忽略极化、短采样时间、最小镜像约定 $r_{\\text{cut}} < L/2$ 等）；主动回应下方审计摘要中标出的数值矛盾或预警
 5. **前沿定位与改进建议**：若由你来深化或复核本方向，提出 2 条最具体可执行的计算改进方案（含软件/方法建议）
 
 铁律：绝对忠于原文数值，严禁编造文中没有的结果；原文未交代的参数明确标注「文中未交代（可能位于 SI）」。`,
         },
         {
           role: "user",
-          content: `论文摘录：\n\n${excerpt}\n\n---\n\n请深度解析研究方向：\n- 方向：${direction}（${directionCn}）\n- 文中作用：${briefDescription}`,
+          content: `${digest ? `${digest}\n\n---\n\n` : ""}论文摘录：\n\n${excerpt}\n\n---\n\n请深度解析研究方向：\n- 方向：${direction}（${directionCn}）\n- 文中作用：${briefDescription}`,
         },
       ],
     },
@@ -577,13 +654,14 @@ async function analyzeOneDirectionWithRetry(
   analysisId: number,
   cfg?: LlmConfig,
   preScan?: CompChemPreScan,
-  tracker?: UsageTracker
+  tracker?: UsageTracker,
+  audit?: AuditReport | null
 ): Promise<void> {
   await updateAnalysis(analysisId, { status: "analyzing" });
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const content = await analyzeDirection(paperText, dir.name, dir.nameCn, dir.briefDescription, cfg, preScan, tracker);
+      const content = await analyzeDirection(paperText, dir.name, dir.nameCn, dir.briefDescription, cfg, preScan, tracker, audit);
       await updateAnalysis(analysisId, { content, status: "completed" });
       return;
     } catch (err) {
@@ -726,7 +804,7 @@ export async function runFullAnalysis(
     const dirsTask = runWithConcurrency(directionRecords, 3, async (record) => {
       const dir = identification.directions.find((d) => d.name === record.direction);
       if (!dir) return;
-      await analyzeOneDirectionWithRetry(paperText, dir, record.id, cfg, preScan, tracker);
+      await analyzeOneDirectionWithRetry(paperText, dir, record.id, cfg, preScan, tracker, initialAudit);
     });
 
     await Promise.all([paramsTask, dirsTask]);
@@ -834,7 +912,9 @@ export async function retryOneAnalysis(analysisId: number, cfg?: LlmConfig): Pro
         analysis.directionCn ?? "",
         analysis.summary ?? "",
         cfg,
-        preScan
+        preScan,
+        undefined,
+        audit
       );
       await updateAnalysis(analysisId, { content, status: "completed" });
     }
@@ -969,14 +1049,16 @@ export async function answerPaperQuestion(
     content: m.content.slice(0, 1_800),
   }));
 
+  const preScan = scanCompChemPaper(paper.extractedText);
+  const auditDigest = formatAuditDigestForLlm(preScan, audit);
   const structuredDigest = [
     params?.software?.length ? `软件: ${params.software.join(", ")}` : "",
     params?.functionals?.length ? `泛函: ${params.functionals.join(", ")}` : "",
     params?.forceFieldsOrPotentials?.length ? `力场/ML势: ${params.forceFieldsOrPotentials.join(", ")}` : "",
-    audit ? `审计得分: ${audit.overallScore}/100 (${audit.grade})` : "",
+    auditDigest,
   ]
     .filter(Boolean)
-    .join(" | ");
+    .join("\n");
 
   const res = await invokeWithConfig(
     {
@@ -985,7 +1067,7 @@ export async function answerPaperQuestion(
       messages: [
         {
           role: "system",
-          content: `你是计算化学论文精读助手。请严格依据下面检索到的原文片段（含 SI 若已上传）和结构化摘要回答用户追问。
+          content: `你是计算化学论文精读助手。请严格依据下面检索到的原文片段（含 SI 若已上传）和确定性审计摘要回答用户追问。
 要求：
 1. 使用清晰中文 Markdown，公式用 LaTeX（$...$ / $$...$$），参数对比用表格；
 2. 引用原文出处时标注 \`[片段 N]\` 或具体数值/页码；
@@ -995,7 +1077,7 @@ export async function answerPaperQuestion(
         ...recentTurns,
         {
           role: "user",
-          content: `论文标题：${paper.title || paper.fileName}\n${structuredDigest ? `结构化概况：${structuredDigest}\n` : ""}\n检索到的相关原文片段：\n\n${contextText}\n\n---\n\n用户问题：${question.trim()}`,
+          content: `论文标题：${paper.title || paper.fileName}\n${structuredDigest ? `结构化概况与审计：\n${structuredDigest}\n` : ""}\n检索到的相关原文片段：\n\n${contextText}\n\n---\n\n用户问题：${question.trim()}`,
         },
       ],
     },
@@ -1005,11 +1087,14 @@ export async function answerPaperQuestion(
   const replyText = extractTextContent(res);
   if (!replyText) throw new Error("模型未返回回答内容");
 
+  const qaGrounding = verifyQaReplyGrounding(paper.extractedText, replyText);
+
   const assistantMsg: QaMessage = {
     id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     role: "assistant",
     content: replyText,
     citations: citations.map((c) => ({ label: c.label, snippet: c.snippet.slice(0, 260) })),
+    grounding: qaGrounding.totalChecked > 0 ? qaGrounding : undefined,
     model: res.model || resolveModel(cfg, "deep"),
     createdAt: new Date().toISOString(),
   };
@@ -1078,6 +1163,77 @@ export async function synthesizePaperComparison(
   const text = extractTextContent(res);
   if (!text) throw new Error("对比综述生成失败：模型未返回内容");
   return text;
+}
+
+/**
+ * Parse uploaded computational artifacts, compare against the paper (+ SI) claims,
+ * and persist the ArtifactDiffReport under ARTIFACTS_DIRECTION.
+ */
+export async function runArtifactVerificationForPaper(
+  paperId: number,
+  artifacts: Array<{ filename: string; content: string }>
+): Promise<ArtifactDiffReport> {
+  const paper = await getPaperById(paperId);
+  if (!paper) throw new Error("论文不存在");
+  if (!paper.extractedText) throw new Error("原文文本缺失，无法核查计算文件");
+
+  const preScan = scanCompChemPaper(paper.extractedText);
+  const parsed = artifacts.map((a) => parseArtifact(a.content, a.filename));
+  const report = comparePaperWithArtifacts(preScan, parsed);
+
+  await upsertAnalysisByDirection(paperId, ARTIFACTS_DIRECTION, {
+    directionCn: "计算文件核查",
+    summary: `${parsed.length} 份文件 · 一致 ${report.summary.matched} · 不一致 ${report.summary.mismatched}`,
+    content: JSON.stringify(report),
+    status: "completed",
+    orderIndex: -96,
+  });
+
+  return report;
+}
+
+/**
+ * Generate a bilingual Major/Minor peer-review draft + venue checklist on the server
+ * without sending full paper text over the wire.
+ */
+export async function draftPeerReviewForPaper(
+  paperId: number,
+  opts: { language?: PeerReviewLanguage; venue?: PeerReviewVenue; skills?: string[] } = {}
+): Promise<PeerReviewDraft & { markdown: string }> {
+  const paper = await getPaperById(paperId);
+  if (!paper) throw new Error("论文不存在");
+  if (!paper.extractedText) throw new Error("原文文本缺失，无法生成审稿意见");
+
+  const all = await getAnalysesByPaperId(paperId);
+  const preScan = scanCompChemPaper(paper.extractedText);
+  const storedAudit = safeJsonParse<AuditReport | null>(
+    all.find((a) => a.direction === AUDIT_DIRECTION)?.content,
+    null
+  );
+  const storedParams = safeJsonParse<StructuredParams | null>(
+    all.find((a) => a.direction === PARAMS_DIRECTION)?.content,
+    null
+  );
+  const audit = storedAudit ?? runCompChemAudit({ paperText: paper.extractedText, preScan, structuredParams: storedParams });
+  const artifactDiff = safeJsonParse<ArtifactDiffReport | null>(
+    all.find((a) => a.direction === ARTIFACTS_DIRECTION)?.content,
+    null
+  );
+  const reviews = reviewSkills(paper.extractedText, opts.skills ?? []);
+  const draft = generatePeerReview({
+    title: paper.title || paper.fileName,
+    paperText: paper.extractedText,
+    preScan,
+    audit,
+    reviews,
+    artifactDiff,
+    language: opts.language ?? "bilingual",
+    venue: opts.venue ?? "general",
+  });
+  return {
+    ...draft,
+    markdown: renderPeerReviewMarkdown(draft),
+  };
 }
 
 /** 是否已配置可用 LLM（供上传路由提前给出可操作的错误提示）。 */
